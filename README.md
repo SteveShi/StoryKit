@@ -1,5 +1,7 @@
 # StoryKit
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 [简体中文](README.zh-CN.md) · English
 
 **StoryKit** is a native macOS application for procedural fictional world and map generation, powered by Swift 6, SwiftUI, and [Jannchie/cartographer](https://github.com/Jannchie/cartographer).

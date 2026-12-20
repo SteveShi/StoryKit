@@ -1,5 +1,7 @@
 # StoryKit
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 [English](README.md) · 简体中文
 
 **StoryKit** 是一款基于 Swift 6 与 SwiftUI 打造的 macOS 原生虚构世界与地图生成套件，内核由开源项目 [Jannchie/cartographer](https://github.com/Jannchie/cartographer) 驱动。
