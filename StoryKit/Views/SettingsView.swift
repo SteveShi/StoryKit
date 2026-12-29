@@ -51,7 +51,10 @@ public struct SettingsView: View {
                 Text(String(localized: "storykit.style.nautical")).tag("nautical")
                 Text(String(localized: "storykit.style.teyvat")).tag("teyvat")
                 Text(String(localized: "storykit.style.ink")).tag("ink")
+                Text(String(localized: "storykit.style.yutu")).tag("yutu")
                 Text(String(localized: "storykit.style.topo")).tag("topo")
+                Text(String(localized: "storykit.style.political")).tag("political")
+                Text(String(localized: "storykit.style.strategy")).tag("strategy")
             }
 
             Picker(String(localized: "storykit.settings.language"), selection: $locale) {
@@ -82,10 +85,10 @@ public struct SettingsView: View {
                 HStack {
                     Text(String(localized: "storykit.settings.shadow_softness"))
                     Spacer()
-                    Text(String(format: "%.0f", shadowSoftness))
+                    Text(String(format: "%.1f", shadowSoftness))
                         .foregroundColor(.secondary)
                 }
-                Slider(value: $shadowSoftness, in: 1...5, step: 1)
+                Slider(value: $shadowSoftness, in: 0...10, step: 0.5)
             }
         }
     }

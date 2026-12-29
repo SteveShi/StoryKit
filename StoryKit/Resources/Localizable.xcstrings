@@ -137,6 +137,23 @@
         }
       }
     },
+    "storykit.menu.quick_export" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quick Export Map..."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快速导出地图..."
+          }
+        }
+      }
+    },
     "storykit.menu.report_issue" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -528,6 +545,40 @@
         }
       }
     },
+    "storykit.style.political" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Political Atlas"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "政区地图集"
+          }
+        }
+      }
+    },
+    "storykit.style.strategy" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strategy Map"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "战略图"
+          }
+        }
+      }
+    },
     "storykit.style.teyvat" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -562,6 +613,23 @@
         }
       }
     },
+    "storykit.style.yutu" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Old Chinese Atlas"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "古舆图"
+          }
+        }
+      }
+    },
     "storykit.whatsnew.continue" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -585,13 +653,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Simulates crustal collision, dendritic river incision, precipitation, and Whittaker climate biomes."
+            "value" : "Upgraded to Cartographer 0.7.0 with IBL/PBR lighting, inked & painted 3D town dioramas, regional architecture, leaf-spray trees, and livestock."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "基于板块碰撞、流蚀下切、气流运移与优先流汇流模型，自然发育逼真山脉与河网。"
+            "value" : "引擎同步至 Cartographer 0.7.0，新增 PBR/IBL 光影、手绘水墨 3D 城镇沙盘、地域建筑、叶簇树冠与牧群细节。"
           }
         }
       }
@@ -602,13 +670,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tectonics & Fluvial Erosion"
+            "value" : "3D Town & World Dioramas"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "地壳构造与流蚀模拟"
+            "value" : "3D 城镇与世界沙盘升级"
           }
         }
       }
@@ -619,13 +687,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Procedural street plans, curtain walls, and landmarks across Western, Chinese, Japanese, and Islamic cultures."
+            "value" : "New Plugin Kernel with switchable Occident, East Asia, Classic, and Isekai setting packs, plus undo/redo and town search."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "城镇规模无级伸缩，依山傍水布局西方、中式、日式与伊斯兰四大文化聚落体系。"
+            "value" : "引入全新插件内核，支持西方、东亚、古典与异世界设定包，并新增撤销/重做、未保存保护与城镇检索。"
           }
         }
       }
@@ -636,13 +704,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Four Historic Settlement Cultures"
+            "value" : "Plugin Kernel & Setting Packs"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "四大历史聚落与文法规划"
+            "value" : "插件内核与多世界观设定包"
           }
         }
       }
@@ -653,13 +721,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Six paper map styles, real-time diorama lighting, and luminous hologram views with elevation dimensions."
+            "value" : "Nine paper map styles including Old Chinese Atlas (Yutu), Political, and Strategy maps, with Imhof relief shading, Tanaka contours, and self-hosted fonts."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "物理图、水墨、提瓦特、等高线等六款制图样式，支持体积云与全息投影视口。"
+            "value" : "扩充至九款纸质地图风格（新增古舆图、政区地图集与战略图），引入 Imhof 山影晕渲、Tanaka 等高线与自托管离线字体。"
           }
         }
       }
@@ -670,13 +738,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Multiple Map Styles & 3D Diorama"
+            "value" : "Nine Paper Styles & Offline Fonts"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "纸质地图与 3D 全息沙盘"
+            "value" : "九款制图风格与自托管离线字体"
           }
         }
       }
@@ -687,13 +755,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Swift 6 native desktop shell with keyboard shortcuts, file drag & drop, native save panels, and settings."
+            "value" : "Redesigned Roku UI panels with native macOS menus, confirmation dialogs, drag-and-drop project opening, and synced preferences."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "采用 Swift 6 原生外壳，支持 ⌘S/⌘E 原生保存导出、Finder 文件双击关联与离线极速运行。"
+            "value" : "全面适配全新 Roku UI 面板、macOS 原生确认弹窗、拖拽打开工程与实时偏好同步。"
           }
         }
       }
@@ -704,13 +772,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Native macOS Integration"
+            "value" : "Refreshed UI & Native Integration"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS 纯原生深度赋能"
+            "value" : "全新界面与 macOS 深度适配"
           }
         }
       }
@@ -721,13 +789,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A complete procedural world generator designed for Mac."
+            "value" : "Version 1.1.0 · Powered by Cartographer 0.7.0"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "专为 Mac 设计的完整虚构世界与地图生成套件。"
+            "value" : "版本 1.1.0 · 搭载 Cartographer 0.7.0 引擎"
           }
         }
       }

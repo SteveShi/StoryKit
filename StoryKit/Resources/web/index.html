@@ -1,22 +1,21 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-scheme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="./favicon.ico" sizes="16x16 32x32 48x48" />
     <title>Cartographer · 世界地图生成器</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <!-- 界面字体同步加载；地图字体（含中日文，体积大）由 src/ui/fonts.ts 异步插入，这里只预取 -->
-    <link href="https://fonts.googleapis.com/css2?family=IM+Fell+English:ital@0;1&family=Archivo:wdth,wght@62..125,400..700&display=swap" rel="stylesheet" />
-    <link
-      rel="preload"
-      as="style"
-      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600&family=IM+Fell+English+SC&family=Ma+Shan+Zheng&family=Noto+Serif+SC:wght@400;600&family=Noto+Sans+SC:wght@400;600&family=Noto+Serif+JP:wght@400;600&family=Noto+Sans+JP:wght@400;600&family=Source+Sans+3:ital,wght@0,400;0,600;0,700;1,400&display=swap"
-    />
-    <script type="module" crossorigin src="./assets/index-Ddda18ru.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-BEI20Vmy.css">
+    <!-- 字体自托管在 public/fonts/（scripts/subset-fonts.ts 裁剪），由 src/render/fonts.ts 注册；这里只预载界面字体 -->
+    <link rel="preload" as="font" type="font/woff2" href="./fonts/archivo.woff2" crossorigin />
+    <script type="module" crossorigin src="./assets/index-BjXRTUr0.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/kernel-RWIykUC6.js">
+    <link rel="modulepreload" crossorigin href="./assets/types-Bpy0cC5d.js">
+    <link rel="modulepreload" crossorigin href="./assets/palette-qqFgYsIh.js">
+    <link rel="modulepreload" crossorigin href="./assets/util-D9WUY-9F.js">
+    <link rel="modulepreload" crossorigin href="./assets/fields-AVQ_PugB.js">
+    <link rel="modulepreload" crossorigin href="./assets/geom-6pPAfFcE.js">
+    <link rel="stylesheet" crossorigin href="./assets/index-CYVsZ_By.css">
   </head>
   <body>
     <div id="root"></div>

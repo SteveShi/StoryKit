@@ -30,11 +30,15 @@ public struct AppCommands: Commands {
 
             Divider()
 
+            Button(String(localized: "storykit.menu.quick_export")) {
+                bridge.triggerDefaultExportMap()
+            }
+            .keyboardShortcut("e", modifiers: .command)
+
             Menu(String(localized: "storykit.menu.export_map")) {
                 Button(String(localized: "storykit.menu.export_png")) {
                     bridge.triggerExportMap(format: "png")
                 }
-                .keyboardShortcut("e", modifiers: .command)
 
                 Button(String(localized: "storykit.menu.export_svg")) {
                     bridge.triggerExportMap(format: "svg")

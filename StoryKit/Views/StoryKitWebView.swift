@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import AppKit
 
 public struct StoryKitWebView: NSViewRepresentable {
     @ObservedObject public var bridge: StoryKitBridge
@@ -28,6 +29,7 @@ public struct StoryKitWebView: NSViewRepresentable {
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground") // Transparent background while loading
 
         bridge.webView = webView
@@ -43,19 +45,55 @@ public struct StoryKitWebView: NSViewRepresentable {
         // State updates if necessary
     }
 
-    public final class Coordinator: NSObject, WKNavigationDelegate {
+    public final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         var parent: StoryKitWebView
 
         init(_ parent: StoryKitWebView) {
             self.parent = parent
         }
 
-        public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            parent.bridge.syncPreferences()
-        }
-
         public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
             print("[StoryKit] Navigation failed:", error.localizedDescription)
+        }
+
+        public func webView(
+            _ webView: WKWebView,
+            runJavaScriptAlertPanelWithMessage message: String,
+            initiatedByFrame frame: WKFrameInfo,
+            completionHandler: @escaping @MainActor () -> Void
+        ) {
+            let alert = NSAlert()
+            alert.messageText = message
+            alert.alertStyle = .informational
+            if let window = webView.window {
+                alert.beginSheetModal(for: window) { _ in
+                    completionHandler()
+                }
+            } else {
+                alert.runModal()
+                completionHandler()
+            }
+        }
+
+        public func webView(
+            _ webView: WKWebView,
+            runJavaScriptConfirmPanelWithMessage message: String,
+            initiatedByFrame frame: WKFrameInfo,
+            completionHandler: @escaping @MainActor (Bool) -> Void
+        ) {
+            let alert = NSAlert()
+            alert.messageText = message
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: NSLocalizedString("OK", comment: "Confirm"))
+            alert.addButton(withTitle: NSLocalizedString("Cancel", comment: "Cancel"))
+            if let window = webView.window {
+                alert.beginSheetModal(for: window) { response in
+                    completionHandler(response == .alertFirstButtonReturn)
+                }
+            } else {
+                let response = alert.runModal()
+                completionHandler(response == .alertFirstButtonReturn)
+            }
         }
     }
 }

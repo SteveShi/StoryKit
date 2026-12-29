@@ -17,7 +17,7 @@
 - **Procedural World Generation**:
   - **Tectonics & Erosion**: Plate collision, stream-power valley erosion, windward precipitation, and Priority-Flood drainage networks.
   - **Four Historic Settlement Cultures**: Continuous town expansion with procedural street plans and landmarks across Western, Chinese, Japanese, and Islamic traditions.
-  - **Diverse Map Styles**: Physical, Fantasy, Nautical, Teyvat, Ink Wash, and Topographic styles, alongside 3D dioramas with volumetric clouds and hologram projection tables.
+  - **Diverse Map Styles & 3D Dioramas**: Nine paper map styles (Physical, Fantasy, Nautical, Teyvat, Ink Wash, Old Chinese Atlas, Topographic, Political, and Strategy) with self-hosted fonts, alongside PBR/IBL 3D world & town dioramas and hologram projection tables.
 - **Zero-Friction Upstream Sync**: Core algorithms are managed via Git Submodule. Updates from the upstream repository can be merged cleanly with a single command.
 - **Strict Architecture**: 100% localized with `Localizable.xcstrings` (English & Simplified Chinese), functional settings panel, and native release highlight sheets.
 

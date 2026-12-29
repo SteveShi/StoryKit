@@ -11,16 +11,90 @@ public final class StoryKitBridge: NSObject, WKScriptMessageHandler, ObservableO
         super.init()
     }
 
+    private static func mappedLang(from locale: String) -> String {
+        switch locale {
+        case "zh-CN", "zh-Hans", "zh":
+            return "zh"
+        case "ja", "ja-JP":
+            return "ja"
+        default:
+            return "en"
+        }
+    }
+
+    private static func configuredPreferencesJSON() -> String {
+        let defaults = UserDefaults.standard
+        var prefsDict: [String: String] = [:]
+
+        if let atlasStyle = defaults.string(forKey: "atlasStyle") {
+            prefsDict["atlasStyle"] = atlasStyle
+        }
+        if let quality = defaults.string(forKey: "quality") {
+            prefsDict["quality"] = quality
+        }
+        if defaults.object(forKey: "dayCycle") != nil {
+            prefsDict["dayCycle"] = defaults.bool(forKey: "dayCycle") ? "1" : "0"
+        }
+        if defaults.object(forKey: "shadowSoftness") != nil {
+            let softness = defaults.double(forKey: "shadowSoftness")
+            prefsDict["shadowSoftness"] = String(format: "%.1f", softness)
+        }
+        if let locale = defaults.string(forKey: "locale") {
+            prefsDict["lang"] = mappedLang(from: locale)
+        }
+
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: prefsDict, options: []),
+              let jsonString = String(data: jsonData, encoding: .utf8) else {
+            return "{}"
+        }
+        return jsonString
+    }
+
     // MARK: - Injected JavaScript Glue
     public static var userScript: WKUserScript {
+        let initialPrefsJSON = configuredPreferencesJSON()
         let scriptSource = """
         (function() {
             if (window.__STORYKIT_INITIALIZED__) return;
             window.__STORYKIT_INITIALIZED__ = true;
 
+            const initialPrefs = \(initialPrefsJSON);
+            for (const [key, val] of Object.entries(initialPrefs)) {
+                try {
+                    localStorage.setItem(key, String(val));
+                } catch (e) {}
+            }
+
+            function isVisible(el) {
+                return Boolean(el && el.offsetParent !== null);
+            }
+
+            function clickExportMenuItem(matcher) {
+                const findMatch = () => {
+                    const items = Array.from(document.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"], button, [role="button"]'));
+                    return items.find((el) => isVisible(el) && matcher(el));
+                };
+
+                const existing = findMatch();
+                if (existing) {
+                    existing.click();
+                    return;
+                }
+
+                const triggers = Array.from(document.querySelectorAll('footer.panel-foot button[aria-haspopup="menu"]'));
+                const exportBtn = triggers.find(isVisible) || triggers[0];
+                if (!exportBtn) return;
+
+                exportBtn.click();
+                setTimeout(() => {
+                    const target = findMatch();
+                    if (target) target.click();
+                }, 100);
+            }
+
             window.StoryKitNative = {
                 isMacNative: true,
-                version: "1.0.1",
+                version: "1.1.0",
 
                 saveFile: function(filename, blobOrDataUrl) {
                     if (typeof blobOrDataUrl === 'string') {
@@ -47,17 +121,25 @@ public final class StoryKitBridge: NSObject, WKScriptMessageHandler, ObservableO
                         const parsed = JSON.parse(jsonString);
                         const blob = new Blob([jsonString], { type: 'application/json' });
                         const file = new File([blob], 'project.json', { type: 'application/json' });
-                        
-                        // Look for the hidden file input used in App.vue or trigger openProject directly
-                        const fileInputs = document.querySelectorAll('input[type="file"]');
-                        if (fileInputs.length > 0) {
-                            const input = fileInputs[0];
-                            const dt = new DataTransfer();
-                            dt.items.add(file);
-                            input.files = dt.files;
-                            input.dispatchEvent(new Event('change', { bubbles: true }));
+
+                        const dispatchFile = () => {
+                            const fileInputs = document.querySelectorAll('input[type="file"]');
+                            if (fileInputs.length > 0) {
+                                const input = fileInputs[0];
+                                const dt = new DataTransfer();
+                                dt.items.add(file);
+                                input.files = dt.files;
+                                input.dispatchEvent(new Event('change', { bubbles: true }));
+                            } else {
+                                window.dispatchEvent(new CustomEvent('storykit:open-project', { detail: { json: jsonString, doc: parsed } }));
+                            }
+                        };
+
+                        if (document.body?.dataset?.module === 'home') {
+                            window.location.hash = '#/world';
+                            setTimeout(dispatchFile, 80);
                         } else {
-                            window.dispatchEvent(new CustomEvent('storykit:open-project', { detail: { json: jsonString, doc: parsed } }));
+                            dispatchFile();
                         }
                     } catch (e) {
                         console.error("[StoryKit] Failed to parse project JSON:", e);
@@ -65,56 +147,44 @@ public final class StoryKitBridge: NSObject, WKScriptMessageHandler, ObservableO
                 },
 
                 triggerNewWorld: function() {
-                    // Trigger a random seed generation in World Panel
-                    const seedInputs = document.querySelectorAll('input[placeholder*="种子"], input[placeholder*="seed"]');
+                    if (document.body?.dataset?.module === 'home') {
+                        window.location.hash = '#/world';
+                        return;
+                    }
+
+                    const dicePairs = Array.from(document.querySelectorAll('.dice-pair'));
+                    for (const pair of dicePairs) {
+                        if (!isVisible(pair)) continue;
+                        const buttons = Array.from(pair.querySelectorAll('button:not([disabled])'));
+                        const rollBtn = buttons[buttons.length - 1];
+                        if (rollBtn) {
+                            rollBtn.click();
+                            return;
+                        }
+                    }
+
+                    const seedInputs = Array.from(document.querySelectorAll('.seed input')).filter(isVisible);
                     if (seedInputs.length > 0) {
                         const input = seedInputs[0];
                         input.value = Math.random().toString(36).substring(2, 9);
                         input.dispatchEvent(new Event('input', { bubbles: true }));
-                        input.dispatchEvent(new Event('change', { bubbles: true }));
-                    } else {
-                        // Reload or dispatch event
-                        window.location.reload();
+                        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+                        return;
                     }
+
+                    window.location.hash = '#/world';
                 },
 
                 triggerExportProject: function() {
-                    // Find and click the world file export button
-                    const buttons = Array.from(document.querySelectorAll('button, [role="button"]'));
-                    const targetBtn = buttons.find(b => b.textContent && (b.textContent.includes('世界文件') || b.textContent.includes('World file') || b.title?.includes('世界文件')));
-                    if (targetBtn) {
-                        targetBtn.click();
-                    } else {
-                        // Try open export menu first if present
-                        const exportTriggers = buttons.filter(b => b.title?.includes('导出') || b.textContent?.includes('导出') || b.title?.includes('Export'));
-                        if (exportTriggers.length > 0) {
-                            exportTriggers[0].click();
-                            setTimeout(() => {
-                                const subButtons = Array.from(document.querySelectorAll('button, [role="button"]'));
-                                const subTarget = subButtons.find(b => b.textContent && (b.textContent.includes('世界文件') || b.textContent.includes('World file')));
-                                if (subTarget) subTarget.click();
-                            }, 150);
-                        }
-                    }
+                    clickExportMenuItem((el) => {
+                        const text = (el.textContent || '').trim();
+                        return text.includes('世界文件') || text.includes('World file') || text.includes('ワールドファイル') || text.includes('生长状态') || text.includes('Growth state');
+                    });
                 },
 
                 triggerExportMap: function(format) {
                     const fmt = (format || 'png').toUpperCase();
-                    const buttons = Array.from(document.querySelectorAll('button, [role="button"]'));
-                    const targetBtn = buttons.find(b => b.textContent && b.textContent.trim().toUpperCase() === fmt);
-                    if (targetBtn) {
-                        targetBtn.click();
-                    } else {
-                        const exportTriggers = buttons.filter(b => b.title?.includes('导出') || b.textContent?.includes('导出') || b.title?.includes('Export'));
-                        if (exportTriggers.length > 0) {
-                            exportTriggers[0].click();
-                            setTimeout(() => {
-                                const subButtons = Array.from(document.querySelectorAll('button, [role="button"]'));
-                                const subTarget = subButtons.find(b => b.textContent && b.textContent.trim().toUpperCase() === fmt);
-                                if (subTarget) subTarget.click();
-                            }, 150);
-                        }
-                    }
+                    clickExportMenuItem((el) => (el.textContent || '').trim().toUpperCase() === fmt);
                 },
 
                 syncPreferences: function(prefs) {
@@ -159,7 +229,7 @@ public final class StoryKitBridge: NSObject, WKScriptMessageHandler, ObservableO
 
         return WKUserScript(
             source: scriptSource,
-            injectionTime: .atDocumentEnd,
+            injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         )
     }
@@ -287,23 +357,14 @@ public final class StoryKitBridge: NSObject, WKScriptMessageHandler, ObservableO
         webView?.evaluateJavaScript("window.StoryKitNative?.triggerExportMap('\(format)');", completionHandler: nil)
     }
 
+    public func triggerDefaultExportMap() {
+        let format = UserDefaults.standard.string(forKey: "defaultExportFormat") ?? "png"
+        triggerExportMap(format: format)
+    }
+
     public func syncPreferences() {
-        let atlasStyle = UserDefaults.standard.string(forKey: "atlasStyle") ?? "physical"
-        let quality = UserDefaults.standard.string(forKey: "quality") ?? "high"
-        let dayCycle = UserDefaults.standard.bool(forKey: "dayCycle") ? "1" : "0"
-        let locale = UserDefaults.standard.string(forKey: "locale") ?? "zh-CN"
-
-        let prefsDict: [String: String] = [
-            "atlasStyle": atlasStyle,
-            "quality": quality,
-            "dayCycle": dayCycle,
-            "locale": locale
-        ]
-
-        if let jsonData = try? JSONSerialization.data(withJSONObject: prefsDict, options: []),
-           let jsonString = String(data: jsonData, encoding: .utf8) {
-            let js = "window.StoryKitNative?.syncPreferences(\(jsonString));"
-            webView?.evaluateJavaScript(js, completionHandler: nil)
-        }
+        let jsonString = Self.configuredPreferencesJSON()
+        let js = "window.StoryKitNative?.syncPreferences(\(jsonString));"
+        webView?.evaluateJavaScript(js, completionHandler: nil)
     }
 }
