@@ -1,10 +1,13 @@
 # StoryKit
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+[![Pre-release: v2.0.0-alpha.1](https://img.shields.io/badge/Pre--release-v2.0.0--alpha.1-blue.svg)](https://github.com/SteveShi/StoryKit/releases/tag/v2.0.0-alpha.1)
 
 [简体中文](README.zh-CN.md) · English
 
-**StoryKit** is a native macOS application for procedural fictional world and map generation, powered by Swift 6, SwiftUI, and [Jannchie/cartographer](https://github.com/Jannchie/cartographer).
+> **Branch Note (`feat/zerokit-native`)**: This branch hosts **StoryKit v2.0 (Alpha)** — a ground-up native macOS rewrite built directly on **ZeroKit + Metal + headless JavaScriptCore** with zero `WKWebView`, `Vue`, or `Three.js` runtime overhead. For the stable v1.x WebView release, see the `main` branch (`v1.1.0`).
+
+**StoryKit** is a native macOS application for procedural fictional world and map generation, powered by Swift 6, Metal, [ZeroKit](https://github.com/OskarGroth/ZeroKit), and [Jannchie/cartographer](https://github.com/Jannchie/cartographer).
 
 <p align="center">
   <img src="docs/images/world-3d-en.webp" alt="StoryKit 3D Diorama" width="90%">
@@ -12,77 +15,104 @@
 
 ## Highlights
 
-- **Native macOS Experience**: Built with Swift 6.0 and SwiftUI. Features native menus, keyboard shortcuts (`⌘N`, `⌘O`, `⌘S`, `⌘E`), `NSSavePanel` / `NSOpenPanel` file interactions, and macOS Dark Mode.
-- **Offline & Private**: Built-in `storykit://app/` custom scheme handler loads assets without network dependencies, avoiding browser security restrictions and firewall prompts.
-- **Procedural World Generation**:
-  - **Tectonics & Erosion**: Plate collision, stream-power valley erosion, windward precipitation, and Priority-Flood drainage networks.
-  - **Four Historic Settlement Cultures**: Continuous town expansion with procedural street plans and landmarks across Western, Chinese, Japanese, and Islamic traditions.
-  - **Diverse Map Styles & 3D Dioramas**: Nine paper map styles (Physical, Fantasy, Nautical, Teyvat, Ink Wash, Old Chinese Atlas, Topographic, Political, and Strategy) with self-hosted fonts, alongside PBR/IBL 3D world & town dioramas and hologram projection tables.
-- **Zero-Friction Upstream Sync**: Core algorithms are managed via Git Submodule. Updates from the upstream repository can be merged cleanly with a single command.
-- **Strict Architecture**: 100% localized with `Localizable.xcstrings` (English & Simplified Chinese), functional settings panel, and native release highlight sheets.
+- **100% Native ZeroKit + Metal Engine**: Single-process `1-NSView` Direct-to-Metal UI with 120 Hz Liquid Glass, 0 Hz idle power drop, and an embedded headless **JavaScriptCore (`FTL JIT`)** Cartographer kernel (~1.6 MB pure-TS bundle, zero DOM / WebView / Three.js). Universal (`arm64` + `x86_64`) DMG footprint is **~9.9 MB**.
+- **Dynamic 5-Layer 2D Pure-Vector Viewport**:
+  - Full `AtlasViewer` parity across **World**, **Settlement**, and **Grow** modes — zooming to any magnification re-renders razor-sharp native Retina vector details (elevation tiers, hillshade, rivers, lakes, forests, coastlines, roads).
+  - Separate 120 Hz GPU world-locked label layer (`36 pt` overscan) paired with a zero-starvation single-flight coalescing loop for smooth progressive labels, live dynamic scalebars, and lat/lon graduation ticks during continuous pan & zoom.
+  - Native macOS natural scrolling & simultaneous diagonal 2D trackpad panning, native CJK IME (`NSTextInputClient`), real-time 120 Hz GPU sculpting (terrain, climate, continent, area, and sketch brushes + 7 thematic views), local World Library, and high-res PNG (`2048–6144 px`) / SVG export.
+- **Cinema-Grade Native Metal 3D Sandboxes**:
+  - **World 3D Aerial (`3D 沙盘`)**: 6-pass native Metal port of Cartographer `render/aerial/` featuring GPU Compute 9-tap cubic B-spline + Clay John erosion terrain baking with camera-centered dynamic high-res `uPatch`, PBR stratified bedrock/forest/dune terrain with 20-step soft shadows & orbital warm city lights, watertight geological cross-section plinth, 7 procedural cultural miniature town architectures + 26k–42k instanced 3D trees, Beer-Lambert optical water with caustics/surf/sea ice, depth-aware `64³` 3D volumetric cumulus clouds, 3D starfield sky, and 8 film looks.
+  - **World 3D Hologram (`全息`)** & **Settlement 3D Sandbox (`聚落 3D`)**: Depth-buffered native Metal renderers with 4 tactical hologram palettes, landmass hover/click picking, 3 town styles (Realistic / Painted Ink / Linework), 14 instanced tree species, and live growth timeline sync.
+- **Native macOS Settings (`⌘,`) & Full Localization**:
+  - 4-tab `.formStyle(.grouped)` Preferences window (**General**, **Rendering & 3D**, **Export & Storage**, **Engine**) with live **System / Light / Dark** appearance switching (synced across AppKit/SwiftUI and ZeroKit Metal canvas), live **Simplified Chinese / English / Japanese** switching backed by `Localizable.xcstrings`, configurable PNG export resolution, World Library Finder access, and one-click idle cache reclaim.
+- **Zero-Friction Upstream Sync**: `web/cartographer` and sibling `../ZeroKit` remain 100% unmodified upstream checkouts; all headless adaptation lives in `Scripts/kernel-entry.ts` and `Scripts/build-kernel.mjs`.
 
 ## Architecture
 
-```
+```text
 StoryKit/
-├── project.yml                          # XcodeGen definition
+├── project.yml                                  # XcodeGen project definition (Swift 6, macOS 14+, allow-jit)
 ├── Scripts/
-│   ├── sync-web.sh                      # Builds and copies web dist to Resources/web
-│   └── generate-icon.mjs                # App icon generator
-├── web/cartographer                     # Upstream submodule (Jannchie/cartographer)
+│   ├── kernel-entry.ts                          # Headless JSC kernel entry & BinaryCanvas2D shim
+│   ├── build-kernel.mjs                         # Vite 8 single-file IIFE bundler (tree-shakes Three.js)
+│   └── generate-pure-macos-icon.mjs             # Full-bleed macOS AppIcon generator
+├── web/cartographer                             # Unmodified upstream submodule (Jannchie/cartographer)
+├── docs/
+│   └── HANDOFF_ZEROKIT_NATIVE.md                # Native architecture & verification handoff guide
 └── StoryKit/
     ├── App/
-    │   ├── StoryKitApp.swift            # SwiftUI App entry point
-    │   └── AppCommands.swift            # Native AppKit menu commands (File, Help)
-    ├── Bridge/
-    │   ├── StoryKitSchemeHandler.swift  # WKURLSchemeHandler for storykit://app
-    │   └── StoryKitBridge.swift         # WKScriptMessageHandler & native IPC bridge
+    │   ├── StoryKitApp.swift                    # SwiftUI App entry & --agent-inspect headless harness
+    │   └── AppCommands.swift                    # Native macOS File / Export / Help menus
+    ├── Kernel/
+    │   ├── CartographerKernel.swift             # Dedicated JSC virtual machine + zero-copy TypedArray bridge
+    │   └── NativeLibraryStore.swift             # Local World & Settlement Library (Application Support)
+    ├── Metal/
+    │   ├── MapMetalRenderer.swift               # 5-layer 2D compositor + GPU Compute live sculpting & thematic maps
+    │   ├── VectorDisplayListRasterizer.swift    # Streaming binary DisplayList CoreGraphics/CoreText rasterizer
+    │   ├── AerialMetalRenderer.swift            # 6-pass cinema-grade 3D World Aerial renderer
+    │   ├── HoloMetalRenderer.swift              # 3D Tactical Hologram renderer
+    │   ├── Town3DMetalRenderer.swift            # 3D Settlement Sandbox renderer (14 tree species, 3 styles)
+    │   └── OrbitCamera3D.swift                  # 120 Hz damped 3D orbit camera & ground raycasting
+    ├── Models/
+    │   └── KernelModels.swift                   # Codable, Sendable data models & .storykit project schema
+    ├── Scene/
+    │   ├── StoryKitState.swift                  # Central store, single-flight 2D scheduler, export & settings sync
+    │   ├── StoryKitState+P15.swift              # Interactive editors, 3D rebuilds, plugins & undo/redo
+    │   ├── StoryKitSceneController.swift        # ZeroKit 1-NSView controller, input & camera handling
+    │   ├── StoryKitInspectors.swift             # World / Settlement / Grow & 3D inspector panels
+    │   ├── StoryKitOverlays.swift               # 3D pins, HUD cards, edit workbench overlays & pickers
+    │   └── StoryKitPageAdapter.swift            # NSTextInputClient CJK IME bridge
     ├── Views/
-    │   ├── ContentView.swift            # Main window view with drag & drop
-    │   ├── StoryKitWebView.swift        # NSViewRepresentable wrapping WKWebView
-    │   ├── SettingsView.swift           # Native Preferences panel
-    │   └── WhatsNewSheetView.swift      # What's New release highlights sheet
+    │   ├── ContentView.swift                    # ZeroKitCanvasView host & native 2D scroll monitor
+    │   ├── SettingsView.swift                   # 4-tab macOS grouped Preferences panel (⌘,)
+    │   └── WhatsNewSheetView.swift              # Release highlights sheet (Help menu)
     └── Resources/
-        ├── Localizable.xcstrings        # Bilingual string catalog (en, zh-Hans)
-        ├── Assets.xcassets              # Full-bleed 1024x1024 AppIcon
-        └── web/                         # Bundled offline assets
+        ├── Localizable.xcstrings                # Trilingual string catalog (en, zh-Hans, ja)
+        ├── Assets.xcassets                      # Full-bleed 1024×1024 AppIcon
+        ├── kernel/cartographer-kernel.js        # Bundled headless Cartographer kernel
+        └── earth/15m/                           # Bundled offline Earth 15′ bathymetry & feature data
 ```
 
 ## Getting Started
 
 ### Prerequisites
 
-- macOS 14.0+ (Sonoma or Sequoia)
-- Xcode 16.0+ (with Swift 6.0+)
+- macOS 14.0+ (Sonoma / Sequoia)
+- Xcode 16.0+ (Swift 6.0+)
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
 - Node.js 20+ & [pnpm](https://pnpm.io/)
+- Sibling checkout of [OskarGroth/ZeroKit](https://github.com/OskarGroth/ZeroKit) at `../ZeroKit`
 
 ### Build & Run
 
-1. **Clone the repository with submodules**:
+1. **Clone StoryKit (with submodule) and ZeroKit side-by-side**:
    ```bash
-   git clone --recurse-submodules https://github.com/SteveShi/StoryKit.git
+   git clone https://github.com/OskarGroth/ZeroKit.git
+   git clone --recurse-submodules -b feat/zerokit-native https://github.com/SteveShi/StoryKit.git
    cd StoryKit
    ```
 
-2. **Build web assets**:
+2. **Install upstream dependencies and bundle the headless JSC kernel**:
    ```bash
    pnpm --dir web/cartographer install
-   ./Scripts/sync-web.sh
+   node Scripts/build-kernel.mjs
    ```
 
-3. **Generate Xcode Project**:
+3. **Generate the Xcode project**:
    ```bash
    xcodegen generate
    ```
 
 4. **Build and Run**:
-   Open `StoryKit.xcodeproj` in Xcode and press `⌘R`, or build via CLI:
+   Open `StoryKit.xcodeproj` in Xcode and press `⌘R`, or build via CLI (always keep ad-hoc signing enabled so `com.apple.security.cs.allow-jit` is embedded for JavaScriptCore FTL JIT):
    ```bash
-   xcodebuild -scheme StoryKit -destination "platform=macOS" build
+   xcodebuild -project StoryKit.xcodeproj -scheme StoryKit -configuration Release \
+     -derivedDataPath /tmp/StoryKitDerivedData \
+     CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build
    ```
 
 ## License
 
-- StoryKit macOS native wrapper is licensed under the [MIT License](LICENSE).
+- StoryKit is licensed under [MITNC-1.0](LICENSE).
 - Upstream Cartographer generator code is licensed under the [MIT License](web/cartographer/LICENSE) by Jannchie.
+- [ZeroKit](https://github.com/OskarGroth/ZeroKit) is developed by Oskar Groth under its own license.
