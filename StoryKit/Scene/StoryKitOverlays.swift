@@ -30,7 +30,7 @@ extension StoryKitSceneController {
         let pillY: CGFloat = 66
 
         if store.module == .world {
-            let pillW: CGFloat = 252
+            let pillW: CGFloat = 336
             let pillR = CGRect(x: centerX - pillW * 0.5, y: pillY, width: pillW, height: 32)
             lastModePillRect = pillR
             ctx.addSoftShadow(pillR, radiusPt: 16, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, 0.22), layer: .glassChrome)
@@ -40,6 +40,7 @@ extension StoryKitSceneController {
                 items: [
                     .init(id: "paper", label: store.localized("纸图", "Paper", "紙図")),
                     .init(id: "areas", label: store.localized("区域", "Areas", "区域")),
+                    .init(id: "aerial", label: store.localized("3D 沙盘", "3D World", "3D 沙盤")),
                     .init(id: "holo", label: store.localized("全息", "Holo", "全息")),
                     .init(id: "edit", label: store.localized("编辑", "Edit", "編集")),
                 ],
@@ -581,13 +582,49 @@ extension StoryKitSceneController {
         let sidebarW = CGFloat(max(0, sidebarWidthSpring.value))
         let rightW = CGFloat(max(libraryWidthSpring.value, pluginsWidthSpring.value))
         let safeCanvas = CGRect(
-            x: sidebarW + 24,
+            x: sidebarW + 30,
             y: 108,
-            width: max(80, input.viewportPt.width - sidebarW - rightW - 48),
+            width: max(80, input.viewportPt.width - sidebarW - rightW - 56),
             height: max(80, input.viewportPt.height - 178)
         )
 
-        if store.module == .world && store.worldCanvasMode == .holo,
+        if store.module == .world && store.worldCanvasMode == .aerial,
+           let ar = store.aerialRenderer,
+           ar.hasData {
+            if store.aerialOptions.showLabels, let cities = store.worldSummary?.cities {
+                var placed: [CGRect] = []
+                let sorted = cities.sorted { ($0.kind == "capital" ? 1 : 0) > ($1.kind == "capital" ? 1 : 0) }
+                for city in sorted.prefix(18) {
+                    let wp = ar.worldPositionForGrid(gx: city.x, gy: city.y, elevKm: 0.8, exaggeration: store.aerialOptions.exaggeration)
+                    let topWp = wp + SIMD3<Float>(0, city.kind == "capital" ? 3.8 : 2.2, 0)
+                    guard let pBase = orbitCamera.project(wp, viewportPt: input.viewportPt),
+                          let pTop = orbitCamera.project(topWp, viewportPt: input.viewportPt) else { continue }
+                    let label = (city.kind == "capital" ? "★ " : "") + (store.language == "zh" ? (city.zh ?? city.name) : city.name)
+                    let tw = min(136, ctx.measureWidth(label, role: .semibold, sizePt: 10.5)) + 14
+                    let pill = CGRect(x: pTop.x - tw * 0.5, y: pTop.y - 19, width: tw, height: 19)
+                    guard safeCanvas.contains(pill) else { continue }
+                    if placed.contains(where: { $0.insetBy(dx: -4, dy: -3).intersects(pill) }) { continue }
+                    placed.append(pill)
+
+                    let isCap = (city.kind == "capital")
+                    let pinCol: SIMD4<Float> = isCap ? SIMD4<Float>(1.0, 0.78, 0.34, 0.92) : SIMD4<Float>(0.90, 0.94, 1.0, 0.78)
+                    ctx.addPolyline([pBase, CGPoint(x: pTop.x, y: pill.maxY)], widthPt: 1.0, color: pinCol, closed: false, clipPt: safeCanvas, layer: .overlay)
+                    ctx.addRect(pill, radiusPt: 9.5, fill: SIMD4<Float>(0.08, 0.09, 0.12, 0.80), border: pinCol, borderWidthPt: 0.7, clipPt: safeCanvas, layer: .overlay)
+                    ctx.drawText(label, xPt: Float(pill.minX + 7), yPt: Float(pill.minY + 3.5), role: .semibold, sizePt: 10.5, color: SIMD4<Float>(0.96, 0.97, 0.99, 1.0), maxWidthPt: tw - 12, clipPt: pill, layer: .overlay)
+                }
+            }
+
+            // Compact top-right Aerial 3D telemetry badge
+            let cardW: CGFloat = 216
+            let cardH: CGFloat = 46
+            let rect = CGRect(x: input.viewportPt.width - rightW - cardW - 14, y: 66, width: cardW, height: cardH)
+            ctx.addSoftShadow(rect, radiusPt: 12, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, 0.28), layer: .glassChrome)
+            ctx.addLiquidGlass(rect, radiusPt: 12, tint: pal.glassTint, border: pal.glassBorder, borderWidthPt: 0.7, layer: .glassChrome)
+            let totalMin = Int(round(store.aerialOptions.timeOfDay * 60.0)) % (24 * 60)
+            let stats = String(format: "%d cities · %d minis · %02d:%02d", ar.cityCount, ar.miniInstanceCount, totalMin / 60, totalMin % 60)
+            ctx.drawText(stats, xPt: Float(rect.minX + 10), yPt: Float(rect.minY + 8), role: .mono, sizePt: 10.5, color: pal.textPrimary, clipPt: rect, layer: .glassChrome)
+            ctx.drawText(store.localized("拖拽旋转 · 双指平移 · 双击飞近", "Drag Orbit · Scroll Pan · Dbl-Click Fly", "ドラッグ回転・ダブルクリック飛行"), xPt: Float(rect.minX + 10), yPt: Float(rect.minY + 26), role: .regular, sizePt: 9.5, color: pal.textSecondary, maxWidthPt: cardW - 20, clipPt: rect, layer: .glassChrome)
+        } else if store.module == .world && store.worldCanvasMode == .holo,
            let hr = store.holoRenderer,
            let meta = hr.meta {
             if store.holoOptions.showLabels {
@@ -658,9 +695,8 @@ extension StoryKitSceneController {
             let hudTint = bright3D ? SIMD4<Float>(0.09, 0.10, 0.12, 0.78) : pal.glassTint
             ctx.addSoftShadow(rect, radiusPt: 12, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, 0.25), layer: .glassChrome)
             ctx.addLiquidGlass(rect, radiusPt: 12, tint: hudTint, border: pal.glassBorder, borderWidthPt: 0.7, layer: .glassChrome)
-            let hr = Int(store.town3DOptions.timeOfDay) % 24
-            let mn = Int((store.town3DOptions.timeOfDay - floor(store.town3DOptions.timeOfDay)) * 60)
-            let stats = String(format: "%dk tris · %d trees · %02d:%02d", max(1, meta.tris / 1000), meta.treeCount, hr, mn)
+            let totalMinT3 = Int(round(store.town3DOptions.timeOfDay * 60.0)) % (24 * 60)
+            let stats = String(format: "%dk tris · %d trees · %02d:%02d", max(1, meta.tris / 1000), meta.treeCount, totalMinT3 / 60, totalMinT3 % 60)
             ctx.drawText(stats, xPt: Float(rect.minX + 10), yPt: Float(rect.minY + 8), role: .mono, sizePt: 10.5, color: pal.textPrimary, clipPt: rect, layer: .glassChrome)
             ctx.drawText(store.localized("拖拽旋转 · 双指平移 · 双击飞近", "Drag Orbit · Scroll Pan · Dbl-Click Fly", "ドラッグ回転・ダブルクリック飛行"), xPt: Float(rect.minX + 10), yPt: Float(rect.minY + 26), role: .regular, sizePt: 9.5, color: pal.textSecondary, maxWidthPt: cardW - 20, clipPt: rect, layer: .glassChrome)
         }

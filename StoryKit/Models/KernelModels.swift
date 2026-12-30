@@ -661,7 +661,11 @@ public enum WorldInspectorTab: String, CaseIterable, Sendable, Codable {
 }
 
 public enum WorldCanvasMode: String, CaseIterable, Sendable, Codable {
-    case paper, areas, holo, edit
+    case paper, areas, aerial, holo, edit
+}
+
+public enum AerialLookID: String, CaseIterable, Sendable, Codable {
+    case natural, neutral, negative, slide, tungsten, faded, mono, sepia
 }
 
 public enum SettlementCanvasMode: String, CaseIterable, Sendable, Codable {
@@ -1342,6 +1346,22 @@ public struct HoloOptionsModel: Codable, Sendable, Equatable {
     public var exaggeration: Double = 1.0
     public var showLabels: Bool = true
     public var showHUD: Bool = true
+
+    public init() {}
+}
+
+public struct AerialOptionsModel: Codable, Sendable, Equatable {
+    public var look: AerialLookID = .natural
+    public var exaggeration: Double = 1.4
+    public var timeOfDay: Double = 14.0
+    public var sunAzimuth: Double = 225.0
+    public var sunElevation: Double = 36.0
+    public var clouds: Bool = true
+    public var haze: Bool = true
+    public var miniatures: Bool = true
+    public var stage: Bool = true
+    public var showLabels: Bool = true
+    public var dayCycle: Bool = false
 
     public init() {}
 }

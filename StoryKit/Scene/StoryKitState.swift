@@ -17,6 +17,7 @@ public final class StoryKitStore: ObservableObject {
     public let kernel = CartographerKernel()
     public let library = NativeLibraryStore()
     public private(set) var metalRenderer: MapMetalRenderer?
+    public private(set) var aerialRenderer: AerialMetalRenderer?
     public private(set) var holoRenderer: HoloMetalRenderer?
     public private(set) var town3DRenderer: Town3DMetalRenderer?
     public weak var canvasView: ZeroKitCanvasView?
@@ -39,6 +40,7 @@ public final class StoryKitStore: ObservableObject {
     // World State + Live Terrain Sculpting & P1.5 Interactive Tools
     public var worldTab: WorldInspectorTab = .terrain
     public var worldCanvasMode: WorldCanvasMode = .paper
+    public var aerialOptions = AerialOptionsModel()
     public var holoOptions = HoloOptionsModel()
     public var worldBrushTool: WorldBrushTool = .pan
     public var editorBaseView: EditorBaseView = .auto
@@ -147,7 +149,7 @@ public final class StoryKitStore: ObservableObject {
     }
 
     public var isActive3DMode: Bool {
-        (module == .world && worldCanvasMode == .holo) ||
+        (module == .world && (worldCanvasMode == .aerial || worldCanvasMode == .holo)) ||
         (module == .settlement && settlementCanvasMode == .town3d)
     }
 
@@ -156,6 +158,9 @@ public final class StoryKitStore: ObservableObject {
         if metalRenderer == nil {
             metalRenderer = try? MapMetalRenderer(device: device)
             applyPreferencesToRenderer()
+        }
+        if aerialRenderer == nil {
+            aerialRenderer = try? AerialMetalRenderer(device: device)
         }
         if holoRenderer == nil {
             holoRenderer = try? HoloMetalRenderer(device: device)
@@ -169,6 +174,15 @@ public final class StoryKitStore: ObservableObject {
     }
 
     public func encodePreGlass(pass: CompositorPassContext, sceneController: StoryKitSceneController, viewportPt: CGSize) -> Int {
+        if module == .world && worldCanvasMode == .aerial, let ar = aerialRenderer, ar.hasData {
+            return ar.encodePreGlass(
+                pass: pass,
+                camera: sceneController.orbitCamera,
+                viewportPt: viewportPt,
+                options: aerialOptions,
+                time: sceneController.elapsed3DTime
+            )
+        }
         if module == .world && worldCanvasMode == .holo, let hr = holoRenderer, hr.hasData {
             return hr.encodePreGlass(
                 pass: pass,
@@ -296,9 +310,11 @@ public final class StoryKitStore: ObservableObject {
                     metalRenderer?.uploadWorldFields(fields)
                 }
                 rebuildWorldVectorOverlay()
-                if worldCanvasMode == .holo { rebuildHolo3D() }
+                if worldCanvasMode == .aerial { rebuildAerial3D() }
+                else if worldCanvasMode == .holo { rebuildHolo3D() }
             }
         case .settlement:
+            aerialRenderer?.releaseTransientGPUResources()
             holoRenderer?.releaseTransientGPUResources()
             metalRenderer?.clearTerrainForNonWorld()
             metalRenderer?.useHybridMetalTerrain = false
@@ -309,6 +325,7 @@ public final class StoryKitStore: ObservableObject {
                 if settlementCanvasMode == .town3d { rebuildTown3D() }
             }
         case .grow:
+            aerialRenderer?.releaseTransientGPUResources()
             holoRenderer?.releaseTransientGPUResources()
             town3DRenderer?.releaseTransientGPUResources()
             metalRenderer?.clearTerrainForNonWorld()
@@ -621,7 +638,9 @@ public final class StoryKitStore: ObservableObject {
         self.isBusy = false
         self.statusText = ""
         self.errorText = nil
-        if self.worldCanvasMode == .holo {
+        if self.worldCanvasMode == .aerial {
+            self.rebuildAerial3D()
+        } else if self.worldCanvasMode == .holo {
             self.rebuildHolo3D()
         }
         self.requestRedraw()
@@ -924,6 +943,19 @@ public final class StoryKitStore: ObservableObject {
                     self.metalRenderer?.uploadWorldFields(snap.fields)
                     let packet = try await kernel.rasterizeWorldVector(styleId: self.atlasStyle, opts: self.atlasOpts, scale: 2, maxDimensionPx: 2048, skipBaseMapFills: true)
                     self.metalRenderer?.uploadVectorOverlay(packet: packet)
+
+                case "aerial", "aerial_dusk", "aerial_night", "aerial_mono":
+                    self.module = .world
+                    self.worldCanvasMode = .aerial
+                    if modeArg == "aerial_dusk" { self.aerialOptions.timeOfDay = 18.2 }
+                    else if modeArg == "aerial_night" { self.aerialOptions.timeOfDay = 22.0 }
+                    else if modeArg == "aerial_mono" { self.aerialOptions.look = .mono }
+                    self.worldParams.width = 512
+                    let snap = try await kernel.generateWorld(params: self.worldParams)
+                    self.worldSummary = snap.summary
+                    self.lastWorldFields = snap.fields
+                    self.aerialRenderer?.upload(fields: snap.fields, summary: snap.summary)
+                    self.pendingReset3DCamera = true
 
                 case "holo", "holo_crimson", "holo_phosphor", "holo_arctic":
                     self.module = .world

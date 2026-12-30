@@ -1,7 +1,7 @@
 # StoryKit 原生架构（ZeroKit + Metal + Cartographer 无头内核）开发交接文档
 
 - **当前分支**：`feat/zerokit-native`（基于 `main`；`web/cartographer` 上游 submodule 与同级 `../ZeroKit` 均保持 0 改动）
-- **当前阶段**：**方案 A · P2（Metal 原生 3D 聚落沙盘 `town3d` + 3D 全息投影台 `holo`）已完成并通过视觉与不变量验收，待进入 P3**
+- **当前阶段**：**方案 A · P1.5 + P2 + P3（全量 2D + Metal 原生 3D 世界鸟瞰/全息/聚落沙盘）已全部完成并通过视觉与不变量验收，待合并前收尾清理**
 - **本地依赖**：同级目录 `../ZeroKit`（SwiftPM 本地包，已升级至 `v2.0.0+` / `d655663` 纯净上游，引入 `ZeroKitCore`、`ZeroKitMac`、`ZeroKitUI`）
 - **编译环境**：macOS 14.0+ / Swift 6.0+（`SWIFT_STRICT_CONCURRENCY: complete`）/ XcodeGen / Node + Vite 8（复用 `web/cartographer/node_modules`）
 
@@ -17,9 +17,9 @@ Cartographer Pure TS Kernel (1.6 MB / 224 modules IIFE, zero DOM/Three.js)
         │  ① 零拷贝 TypedArray 指针 (JSObjectGetTypedArrayBytesPtr) → 地形/气候/大洲/全息/Town3D 网格与植被缓冲
         │  ② 紧凑二进制 DisplayList 指令流 (4 种 Opcode) → 2D 地图 & 3D 地表纹理流式光栅化
         ▼
-Native Swift + Metal 渲染层 (MapMetalRenderer + HoloMetalRenderer + Town3DMetalRenderer + OrbitCamera3D)
+Native Swift + Metal 渲染层 (MapMetalRenderer + AerialMetalRenderer + HoloMetalRenderer + Town3DMetalRenderer + OrbitCamera3D)
         │  ① ComputeKernel (storykitTerrainReliefKernel) <1 ms 晕渲/雕刻 + 7 种编辑专题底图
-        │  ② 原生深度缓冲 Metal 3D 管线（全息 4 配色投影台 + 聚落 3 画风/昼夜/14 树种实例化/动态水面）
+        │  ② 原生深度缓冲 Metal 3D 管线（鸟瞰 16 步高度场软阴影/云影/微缩城镇/8 胶片观感 + 全息 4 配色 + 聚落 3 画风/昼夜/14 树种实例化/水面）
         │  ③ CoreGraphics + CoreText 单遍二进制流式光栅化 → 共享 MTLTexture（含 mipmap）
         │  ④ ShaderEffect / 自定义 RenderCommandEncoder 注入 ZeroKitCanvasView.renderHooks.preGlass
         ▼
@@ -62,6 +62,7 @@ ZeroKit 1-NSView Direct-to-Metal UI (StoryKitSceneController + StoryKitPageAdapt
   - `storykitMapViewportFragment`（`ShaderEffect`，挂接于 `renderHooks.preGlass`）：渲染工作室点阵底板、纸面投影、GPU 地形与矢量叠加层合成（编辑专题模式按 `hideVectorOverlay` 自动切换为纯 GPU 专题图）、以及实时笔刷预览圆环。
   - 提供 `updateLiveClimateDelta`、`updateLiveRegions` 120 Hz 实时 GPU 预览更新，以及双向坐标投影（`worldGridToScreen`、`screenPointToMapMeters`、`mapMetersToScreen`）。
 - `StoryKit/Metal/OrbitCamera3D.swift`：共享 120 Hz 阻尼 3D 轨道相机（Metal 右手裁剪空间 `z ∈ [0, 1]`），支持左键轨道旋转、双指/Shift 拖拽地平面平移、捏合/滚轮缩放、双击地面射线检测平滑飞近、3D→2D 屏幕标注投影与 `R`/`Cmd+0` 重置，静止自动回落 0 Hz。
+- `StoryKit/Metal/AerialMetalRenderer.swift`：世界 3D 鸟瞰沙盘渲染器（P3，切离即释放 `.depth32Float` 与 GPU 缓冲）：直接从统一内存地形场位移渲染，片元着色器内置 **0 显存占用 16 步高度场光线步进软阴影**、动态云影与卷云、菲涅尔海面与岸浪、多群系与雪线/河道、地质岩层/深海剖面胡桃木展台、实例化 3D 微缩城镇与夜间暖黄城市灯火、圆点微光夜空星辰、24h 日月循环（含自动流转）与全部 8 套 Cartographer 胶片观感预设（自然色/中性/暖负片/反转片/电影卷/褪色/黑白/棕褐）。
 - `StoryKit/Metal/HoloMetalRenderer.swift`：世界 3D 全息投影台渲染器（支持 `.bgra8Unorm` 与 `.rgba16Float` 动态管线缓存与懒加载 `.depth32Float` 私有深度缓冲，切离即释放）：高密位移网格 + 卫星像素块明暗 + 等高/等深线 + 海面点阵 + 海岸辉光 + 崖壁侧发光 + 镂空投影台网格 + 线框标尺盒 + 4 套 Cartographer 官方配色（战术/警戒/雷达/极地）+ 单击/悬停陆块锁定高亮。
 - `StoryKit/Metal/Town3DMetalRenderer.swift`：聚落 3D 沙盘渲染器（同样支持动态像素格式缓存与切离即释放）：程序化建筑着色（瓦/石/砖/木构/和式/金属/鎏金/门窗昼夜亮灯、与聚落时间轴 120 Hz 同步生卒显隐）、下刻地形+带 mipmap 地表贴图+木质/线稿底座展台、14 种程序化树种按种分批实例化（≤14 draw calls）、动态波纹菲涅尔水面、完整 24h 日月昼夜循环与 3 种官方画风（写实 / 彩绘水彩墨线 / 线稿排线与夜间蓝图）。
 
@@ -80,14 +81,15 @@ ZeroKit 1-NSView Direct-to-Metal UI (StoryKitSceneController + StoryKitPageAdapt
 
 ## 3. 实测验收基线
 
-Release 构建产物：`/tmp/StoryKitDerivedData/Build/Products/Release/StoryKit.app`（整包 **12 MB** = 8.3 MB 二进制 + 1.6 MB 内核（224 模块 / 1602.8 KB）+ 1.9 MB 地球 15′ 数据 + 0.5 MB 图标与资源）。
+Release 构建产物：`/tmp/StoryKitDerivedData/Build/Products/Release/StoryKit.app`（整包 **12 MB** = 8.4 MB 二进制 + 1.6 MB 内核（224 模块 / 1602.8 KB）+ 1.9 MB 地球 15′ 数据 + 0.5 MB 图标与资源）。
 
-P2 完成并升级至 ZeroKit `v2.0.0+`（`d655663`）后，无头 Metal 自动化回归覆盖 2D 与 3D 全部核心场景（`world` / `settlement` / `holo` / `holo_crimson` / `town3d` 写实 / `town3d_painted` 彩绘 / `town3d_line` 线稿 / `town3d_night` 夜景），**全部通过 5/5 ZeroKit 不变量（`allPassed: true`、`failures: 0`，CPU 帧编码 `0.15–0.40 ms`）**，视觉自检全部通过（无 HUD 碰撞、夜景暖窗清晰、线稿底座无伪影、3D 街区/地标胶囊正常、白纸背景顶栏对比度锐利）。
+P1.5 + P2 + P3 全部完成并升级至 ZeroKit `v2.0.0+`（`d655663`）后，无头 Metal 自动化回归覆盖全部 2D 与 3D 场景（`world` / `settlement` / `grow` / `earth` / `aerial` 正午/黄昏/夜景/黑白 / `holo` / `town3d` 写实/彩绘/线稿/夜景），**全部通过 5/5 ZeroKit 不变量（`allPassed: true`、`failures: 0`，CPU 帧编码 `0.15–0.51 ms`）**，视觉自检全部通过。
 
 | 场景 | 实测物理内存 (`phys_footprint`) | CPU 帧编码 | ZeroKit 不变量 |
 | --- | ---: | ---: | :---: |
 | 启动空载基线（ZeroKit + Metal UI） | **37 MB** | — | — |
-| 世界地图（`--mode world`, 512×320） | **221 MB** | 0.19 ms | 5/5 通过 |
+| 世界地图（`--mode world`, 512×320） | **221 MB** | 0.15 ms | 5/5 通过 |
+| 世界 3D 鸟瞰沙盘（`--mode aerial`, 正午/黄昏/夜景/黑白） | **188–207 MB** | 0.24–0.26 ms | 5/5 通过 |
 | 世界 3D 全息（`--mode holo`, 战术/警戒） | **~240 MB** | 0.15 ms | 5/5 通过 |
 | 真实地球（`--mode earth`, 768×303, 1507 河） | **351 MB** | 0.17 ms | 5/5 通过 |
 | 聚落地图（`--mode settlement`, 4000 人） | **191 MB** | 0.16 ms | 5/5 通过 |
@@ -132,6 +134,12 @@ APP=/tmp/StoryKitDerivedData/Build/Products/Release/StoryKit.app/Contents/MacOS/
 "$APP" --agent-inspect --mode town3d_painted --size 1280x800 --scale 2 --dark --assert-invariants --screenshot /tmp/storykit-town3d-painted.png
 "$APP" --agent-inspect --mode town3d_line    --size 1280x800 --scale 2 --dark --assert-invariants --screenshot /tmp/storykit-town3d-line.png
 "$APP" --agent-inspect --mode town3d_night   --size 1280x800 --scale 2 --dark --assert-invariants --screenshot /tmp/storykit-town3d-night.png
+
+# 7. P3 3D 世界鸟瞰沙盘（正午/黄昏/夜景/黑白胶片）回归
+"$APP" --agent-inspect --mode aerial       --size 1280x800 --scale 2 --dark --assert-invariants --screenshot /tmp/storykit-aerial.png
+"$APP" --agent-inspect --mode aerial_dusk  --size 1280x800 --scale 2 --dark --assert-invariants --screenshot /tmp/storykit-aerial-dusk.png
+"$APP" --agent-inspect --mode aerial_night --size 1280x800 --scale 2 --dark --assert-invariants --screenshot /tmp/storykit-aerial-night.png
+"$APP" --agent-inspect --mode aerial_mono  --size 1280x800 --scale 2 --dark --assert-invariants --screenshot /tmp/storykit-aerial-mono.png
 ```
 
 ---
@@ -159,11 +167,7 @@ APP=/tmp/StoryKitDerivedData/Build/Products/Release/StoryKit.app/Contents/MacOS/
 
 ---
 
-## 6. 下一阶段待办路线（P3 → 收尾）
-
-### P3：Metal 原生 3D 世界鸟瞰沙盘（`aerial`）
-1. 移植 `render/aerial/` 核心管线至 MSL：高度图位移地形网格 + 昼夜天光（`daylight.ts`）+ 软阴影（按画质控制 Shadow Map 上限 ≤2048/4096，切离 3D 立即释放）+ 大气散射/水体反射 + 实例化微缩城镇/树林（`miniatures.ts`）。
-2. 仅按需实现高性价比后期（雾效、色调映射、轻量级泛光），避免无谓的 8192² 阴影图与多层 HalfFloat MRT 显存膨胀。
+## 6. 下一阶段待办路线（收尾与合并回 `main`）
 
 ### 收尾与清理（合并回 `main` 前）
 - 确认全部 2D/3D 功能对齐后，清理旧 WebView 遗留文件（`StoryKit/Bridge/`、`StoryKit/Views/StoryKitWebView.swift`、`StoryKit/Resources/web/`）并更新 `README.md` / `README.zh-CN.md` 与 `WhatsNewSheetView.swift`（v2.0 原生 Metal 架构说明）。

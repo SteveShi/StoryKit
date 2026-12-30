@@ -95,7 +95,11 @@ public final class StoryKitSceneController: ZeroKitSceneController {
     internal var growReliefSlider = SliderBehavior(id: "sl.growRelief", value: 0.3, range: 0.0...1.0, step: 0.05)
     internal var growBrushSlider = SliderBehavior(id: "sl.growBrush", value: 40, range: 10...150, step: 5)
 
-    // P2 3D Controls (Holo + Town3D)
+    // P2/P3 3D Controls (Aerial + Holo + Town3D)
+    internal var aerialExagSlider = SliderBehavior(id: "sl.aerialExag", value: 1.4, range: 0.4...3.5, step: 0.1)
+    internal var aerialTimeSlider = SliderBehavior(id: "sl.aerialTime", value: 14.0, range: 0.0...24.0, step: 0.25)
+    internal var aerialSunAzSlider = SliderBehavior(id: "sl.aerialSunAz", value: 225, range: 0...360, step: 5)
+    internal var aerialSunElSlider = SliderBehavior(id: "sl.aerialSunEl", value: 36, range: 10...75, step: 2)
     internal var holoExagSlider = SliderBehavior(id: "sl.holoExag", value: 1.0, range: 0.3...2.5, step: 0.1)
     internal var townTimeSlider = SliderBehavior(id: "sl.townTime", value: 14.5, range: 0.0...24.0, step: 0.25)
     internal var townSunAzSlider = SliderBehavior(id: "sl.townSunAz", value: 225, range: 0...360, step: 5)
@@ -245,6 +249,10 @@ public final class StoryKitSceneController: ZeroKitSceneController {
 
         growReliefSlider.value = Float(store.growParams.relief)
         growBrushSlider.value = store.growBrushRadius
+        aerialExagSlider.value = Float(store.aerialOptions.exaggeration)
+        aerialTimeSlider.value = Float(store.aerialOptions.timeOfDay)
+        aerialSunAzSlider.value = Float(store.aerialOptions.sunAzimuth)
+        aerialSunElSlider.value = Float(store.aerialOptions.sunElevation)
         holoExagSlider.value = Float(store.holoOptions.exaggeration)
         townTimeSlider.value = Float(store.town3DOptions.timeOfDay)
         townSunAzSlider.value = Float(store.town3DOptions.sunAzimuth)
@@ -252,27 +260,47 @@ public final class StoryKitSceneController: ZeroKitSceneController {
     }
 
     public func reset3DCamera(animated: Bool = true) {
-        let sidebarShift: Float = isSidebarCollapsed ? 0.0 : -14.0
-        if store.module == .world && store.worldCanvasMode == .holo {
+        let shiftMul: Float = isSidebarCollapsed ? 0.0 : 0.155
+        if store.module == .world && store.worldCanvasMode == .aerial {
+            let az: Float = 0.56
+            let dist: Float = 178.0
+            let s = shiftMul * dist
             orbitCamera.reset(
-                target: SIMD3<Float>(sidebarShift, 0, 2.0),
-                azimuth: 0.56,
-                elevation: 0.62,
-                distance: 118.0,
+                target: SIMD3<Float>(-cos(az) * s, -2.0, sin(az) * s),
+                azimuth: az,
+                elevation: 0.64,
+                distance: dist,
+                minDist: 16.0,
+                maxDist: 320.0,
+                panLimit: SIMD2<Float>(78, 60),
+                animated: animated
+            )
+        } else if store.module == .world && store.worldCanvasMode == .holo {
+            let az: Float = 0.56
+            let dist: Float = 166.0
+            let s = shiftMul * dist
+            orbitCamera.reset(
+                target: SIMD3<Float>(-cos(az) * s, 0.0, sin(az) * s),
+                azimuth: az,
+                elevation: 0.64,
+                distance: dist,
                 minDist: 22.0,
-                maxDist: 240.0,
-                panLimit: SIMD2<Float>(70, 55),
+                maxDist: 300.0,
+                panLimit: SIMD2<Float>(75, 58),
                 animated: animated
             )
         } else if store.module == .settlement && store.settlementCanvasMode == .town3d {
+            let az: Float = 0.68
+            let dist: Float = 195.0
+            let s = shiftMul * dist
             orbitCamera.reset(
-                target: SIMD3<Float>(sidebarShift * 0.75, -4.0, 5.0),
-                azimuth: 0.68,
-                elevation: 0.54,
-                distance: 102.0,
+                target: SIMD3<Float>(-cos(az) * s, -6.0, sin(az) * s),
+                azimuth: az,
+                elevation: 0.62,
+                distance: dist,
                 minDist: 10.0,
-                maxDist: 220.0,
-                panLimit: SIMD2<Float>(65, 65),
+                maxDist: 320.0,
+                panLimit: SIMD2<Float>(75, 75),
                 animated: animated
             )
         }
@@ -352,10 +380,14 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         let p = pluginsWidthSpring.step(dt: dt)
         let d = camera.step(dt: dt)
         let e = orbitCamera.step(dt: dt)
-        if store.isActive3DMode && (e || isOrbiting3D || isPanning3D) {
+        let aerialCycling = (store.module == .world && store.worldCanvasMode == .aerial && store.aerialOptions.dayCycle)
+        if aerialCycling {
+            store.aerialOptions.timeOfDay = (store.aerialOptions.timeOfDay + Double(dt) * 0.45).truncatingRemainder(dividingBy: 24.0)
+            elapsed3DTime += dt
+        } else if store.isActive3DMode && (e || isOrbiting3D || isPanning3D) {
             elapsed3DTime += dt
         }
-        return a || b || c || p || d || e
+        return a || b || c || p || d || e || aerialCycling
     }
 
     public func buildScene(ctx: RenderContext, input: ZeroKitFrameInput) {
@@ -372,6 +404,10 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         libraryWidthSpring.target = store.isLibraryOpen ? 280 : 0
         pluginsWidthSpring.target = store.isPluginsOpen ? 280 : 0
         syncSeedEditorFromStore()
+        if activeSliderID != aerialExagSlider.id { aerialExagSlider.value = Float(store.aerialOptions.exaggeration) }
+        if activeSliderID != aerialTimeSlider.id { aerialTimeSlider.value = Float(store.aerialOptions.timeOfDay) }
+        if activeSliderID != aerialSunAzSlider.id { aerialSunAzSlider.value = Float(store.aerialOptions.sunAzimuth) }
+        if activeSliderID != aerialSunElSlider.id { aerialSunElSlider.value = Float(store.aerialOptions.sunElevation) }
         if activeSliderID != holoExagSlider.id { holoExagSlider.value = Float(store.holoOptions.exaggeration) }
         if activeSliderID != townTimeSlider.id { townTimeSlider.value = Float(store.town3DOptions.timeOfDay) }
         if activeSliderID != townSunAzSlider.id { townSunAzSlider.value = Float(store.town3DOptions.sunAzimuth) }
@@ -380,6 +416,10 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         if store.pendingFitToSheet {
             store.pendingFitToSheet = false
             fitMapToViewport(viewportPt: input.viewportPt, animated: false)
+        }
+        if store.pendingReset3DCamera {
+            store.pendingReset3DCamera = false
+            reset3DCamera(animated: false)
         }
 
         // Update live brush ring overlay when any brush tool is active
@@ -535,14 +575,14 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         rx -= 50
         ButtonAtom.draw(into: ctx, id: "tb.fit", title: zoomStr, variant: .ghost, rectPt: CGRect(x: rx, y: btnY, width: 50, height: btnH), isHovered: input.hoveredID == "tb.fit", isPressed: input.pressedID == "tb.fit", clipPt: barRect, layer: .glassChrome, zOrder: 310)
 
-        // Memory badge if room permits
+        // Memory badge if room permits (high-contrast pill readable on both dark and light skies)
         let memText = String(format: "%.0f MB", store.memoryMB)
-        let memW = ctx.measureWidth(memText, role: .mono, sizePt: 10.5) + 12
+        let memW = ctx.measureWidth(memText, role: .mono, sizePt: 10.5) + 14
         if x + memW + 10 < rx {
             let memRect = CGRect(x: x + 4, y: barRect.midY - 10, width: memW, height: 20)
-            let accentTint = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.isLightMode ? 0.14 : 0.20)
-            ctx.addRect(memRect, radiusPt: 10, fill: accentTint, clipPt: barRect, layer: .glassChrome)
-            ctx.drawText(memText, xPt: Float(memRect.minX + 6), yPt: Float(memRect.midY - 5.5), role: .mono, sizePt: 10.5, color: pal.accent, clipPt: memRect, layer: .glassChrome)
+            let pillFill = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.13)
+            ctx.addRect(memRect, radiusPt: 10, fill: pillFill, border: pal.border, borderWidthPt: 0.6, clipPt: barRect, layer: .glassChrome)
+            ctx.drawText(memText, xPt: Float(memRect.minX + 7), yPt: Float(memRect.midY - 5.5), role: .mono, sizePt: 10.5, color: pal.textPrimary, clipPt: memRect, layer: .glassChrome)
         }
     }
 
@@ -599,8 +639,21 @@ public final class StoryKitSceneController: ZeroKitSceneController {
 
         case "grp.wmode_paper": store.setWorldCanvasMode(.paper); sidebarScrollY = 0
         case "grp.wmode_areas": store.setWorldCanvasMode(.areas); sidebarScrollY = 0
+        case "grp.wmode_aerial": store.setWorldCanvasMode(.aerial); sidebarScrollY = 0
         case "grp.wmode_holo": store.setWorldCanvasMode(.holo); sidebarScrollY = 0
         case "grp.wmode_edit": store.setWorldCanvasMode(.edit); sidebarScrollY = 0
+
+        // P3 Aerial World 3D Controls
+        case "atime.dawn": store.aerialOptions.timeOfDay = 6.5; aerialTimeSlider.value = 6.5; store.requestRedraw()
+        case "atime.noon": store.aerialOptions.timeOfDay = 13.5; aerialTimeSlider.value = 13.5; store.requestRedraw()
+        case "atime.dusk": store.aerialOptions.timeOfDay = 18.2; aerialTimeSlider.value = 18.2; store.requestRedraw()
+        case "atime.night": store.aerialOptions.timeOfDay = 22.0; aerialTimeSlider.value = 22.0; store.requestRedraw()
+        case "atg.clouds": store.aerialOptions.clouds.toggle(); store.requestRedraw()
+        case "atg.haze": store.aerialOptions.haze.toggle(); store.requestRedraw()
+        case "atg.minis": store.aerialOptions.miniatures.toggle(); store.requestRedraw()
+        case "atg.stage": store.aerialOptions.stage.toggle(); store.requestRedraw()
+        case "atg.labels": store.aerialOptions.showLabels.toggle(); store.requestRedraw()
+        case "atg.dayCycle": store.aerialOptions.dayCycle.toggle(); store.requestRedraw()
 
         // P2 Holo 3D Controls
         case "grp.hpal_tactical": store.holoOptions.palette = .tactical; store.requestRedraw()
@@ -824,6 +877,11 @@ public final class StoryKitSceneController: ZeroKitSceneController {
             store.selectSettleTheme(String(id.dropFirst("stheme.".count)))
         } else if id.hasPrefix("culture.") {
             store.selectCulture(String(id.dropFirst("culture.".count)))
+        } else if id.hasPrefix("alook.") {
+            if let lk = AerialLookID(rawValue: String(id.dropFirst("alook.".count))) {
+                store.aerialOptions.look = lk
+                store.requestRedraw()
+            }
         } else if id.hasPrefix("preset.") {
             let pid = String(id.dropFirst("preset.".count))
             if let p = WorldPreset.all.first(where: { $0.id == pid }) {
@@ -972,6 +1030,10 @@ public final class StoryKitSceneController: ZeroKitSceneController {
             withUnsafeMutablePointer(to: &settleReliefSlider) { $0 },
             withUnsafeMutablePointer(to: &growReliefSlider) { $0 },
             withUnsafeMutablePointer(to: &growBrushSlider) { $0 },
+            withUnsafeMutablePointer(to: &aerialExagSlider) { $0 },
+            withUnsafeMutablePointer(to: &aerialTimeSlider) { $0 },
+            withUnsafeMutablePointer(to: &aerialSunAzSlider) { $0 },
+            withUnsafeMutablePointer(to: &aerialSunElSlider) { $0 },
             withUnsafeMutablePointer(to: &holoExagSlider) { $0 },
             withUnsafeMutablePointer(to: &townTimeSlider) { $0 },
             withUnsafeMutablePointer(to: &townSunAzSlider) { $0 },
@@ -1110,6 +1172,10 @@ public final class StoryKitSceneController: ZeroKitSceneController {
                     store.climateBrushStrength = Double(brushStrengthSlider.value) / 0.8
                 }
                 if sid == growBrushSlider.id { store.growBrushRadius = growBrushSlider.value }
+                if sid == aerialExagSlider.id { store.aerialOptions.exaggeration = Double(aerialExagSlider.value); store.requestRedraw() }
+                if sid == aerialTimeSlider.id { store.aerialOptions.timeOfDay = Double(aerialTimeSlider.value); store.requestRedraw() }
+                if sid == aerialSunAzSlider.id { store.aerialOptions.sunAzimuth = Double(aerialSunAzSlider.value); store.requestRedraw() }
+                if sid == aerialSunElSlider.id { store.aerialOptions.sunElevation = Double(aerialSunElSlider.value); store.requestRedraw() }
                 if sid == holoExagSlider.id { store.holoOptions.exaggeration = Double(holoExagSlider.value); store.requestRedraw() }
                 if sid == townTimeSlider.id { store.town3DOptions.timeOfDay = Double(townTimeSlider.value); store.requestRedraw() }
                 if sid == townSunAzSlider.id { store.town3DOptions.sunAzimuth = Double(townSunAzSlider.value); store.requestRedraw() }
@@ -1248,6 +1314,10 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         case settleReliefSlider.id: store.settlementParams.relief = Double(settleReliefSlider.value); store.regenerateSettlement()
         case growReliefSlider.id: store.growParams.relief = Double(growReliefSlider.value); store.resetGrow()
         case growBrushSlider.id: store.growBrushRadius = growBrushSlider.value
+        case aerialExagSlider.id: store.aerialOptions.exaggeration = Double(aerialExagSlider.value); store.requestRedraw()
+        case aerialTimeSlider.id: store.aerialOptions.timeOfDay = Double(aerialTimeSlider.value); store.requestRedraw()
+        case aerialSunAzSlider.id: store.aerialOptions.sunAzimuth = Double(aerialSunAzSlider.value); store.requestRedraw()
+        case aerialSunElSlider.id: store.aerialOptions.sunElevation = Double(aerialSunElSlider.value); store.requestRedraw()
         case holoExagSlider.id: store.holoOptions.exaggeration = Double(holoExagSlider.value); store.requestRedraw()
         case townTimeSlider.id: store.town3DOptions.timeOfDay = Double(townTimeSlider.value); store.requestRedraw()
         case townSunAzSlider.id: store.town3DOptions.sunAzimuth = Double(townSunAzSlider.value); store.requestRedraw()

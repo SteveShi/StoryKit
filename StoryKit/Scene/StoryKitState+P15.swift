@@ -65,16 +65,28 @@ extension StoryKitStore {
     public func setWorldCanvasMode(_ mode: WorldCanvasMode) {
         guard worldCanvasMode != mode else { return }
         let wasHolo = (worldCanvasMode == .holo)
+        let wasAerial = (worldCanvasMode == .aerial)
         worldCanvasMode = mode
         if wasHolo && mode != .holo {
             threeDTask?.cancel()
             holoRenderer?.releaseTransientGPUResources()
+        }
+        if wasAerial && mode != .aerial {
+            aerialRenderer?.releaseTransientGPUResources()
         }
         if mode == .paper {
             worldBrushTool = .pan
             brushTool = .pan
             selectedEditLabelIndex = nil
             metalRenderer?.brushRadiusScreenPt = 0
+        } else if mode == .aerial {
+            worldBrushTool = .pan
+            brushTool = .pan
+            selectedEditLabelIndex = nil
+            activePlaceCard = nil
+            metalRenderer?.brushRadiusScreenPt = 0
+            pendingReset3DCamera = true
+            rebuildAerial3D()
         } else if mode == .holo {
             worldBrushTool = .pan
             brushTool = .pan
@@ -120,6 +132,12 @@ extension StoryKitStore {
             pendingReset3DCamera = true
             rebuildTown3D()
         }
+        requestRedraw()
+    }
+
+    public func rebuildAerial3D() {
+        guard module == .world, let fields = lastWorldFields else { return }
+        aerialRenderer?.upload(fields: fields, summary: worldSummary)
         requestRedraw()
     }
 

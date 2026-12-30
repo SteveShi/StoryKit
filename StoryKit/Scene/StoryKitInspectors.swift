@@ -122,7 +122,13 @@ extension StoryKitSceneController {
 
     private func drawWorldTabContent(ctx: RenderContext, input: ZeroKitFrameInput, x: CGFloat, startY: CGFloat, width: CGFloat, clipPt: CGRect) -> CGFloat {
         var y = startY
-        if store.worldCanvasMode == .holo {
+        if store.worldCanvasMode == .aerial {
+            y = drawAerialControlCard(ctx: ctx, input: input, x: x, y: y, width: width, clipPt: clipPt)
+            y += 6
+            let pal = ctx.palette
+            ctx.addRect(CGRect(x: x, y: y, width: width, height: 1), radiusPt: 0, fill: pal.border, clipPt: clipPt, layer: .glassChrome)
+            y += 8
+        } else if store.worldCanvasMode == .holo {
             y = drawHoloControlCard(ctx: ctx, input: input, x: x, y: y, width: width, clipPt: clipPt)
             y += 6
             let pal = ctx.palette
@@ -625,6 +631,78 @@ extension StoryKitSceneController {
 
     // MARK: - 2. Settlement 5 Tabs
 
+    private func drawAerialControlCard(ctx: RenderContext, input: ZeroKitFrameInput, x: CGFloat, y startY: CGFloat, width: CGFloat, clipPt: CGRect) -> CGFloat {
+        let pal = ctx.palette
+        let cardPad: CGFloat = 9
+        let cx = x + cardPad
+        let cw = width - cardPad * 2
+        let cardH: CGFloat = 534
+        let cardRect = CGRect(x: x, y: startY, width: width, height: cardH)
+        let cardTint = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.isLightMode ? 0.10 : 0.14)
+        let cardBorder = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.isLightMode ? 0.48 : 0.55)
+        ctx.addRect(cardRect, radiusPt: 12, fill: cardTint, border: cardBorder, borderWidthPt: 1.0, clipPt: clipPt, layer: .glassChrome)
+        ctx.addRect(CGRect(x: x + 1, y: startY + 10, width: 3, height: 22), radiusPt: 1.5, fill: pal.accent, clipPt: clipPt, layer: .glassChrome)
+
+        var y = startY + 10
+        ctx.drawText(store.localized("3D 世界鸟瞰沙盘", "3D World Sandbox", "3D 世界ジオラマ"), xPt: Float(cx + 4), yPt: Float(y), role: .semibold, sizePt: 12.5, color: pal.textPrimary, clipPt: clipPt, layer: .glassChrome)
+        ButtonAtom.draw(into: ctx, id: "grp.wmode_paper", title: store.localized("返回纸图", "Paper", "紙図へ"), variant: .secondary, rectPt: CGRect(x: x + width - cardPad - 68, y: y - 4, width: 68, height: 22), isHovered: input.hoveredID == "grp.wmode_paper", isPressed: input.pressedID == "grp.wmode_paper", clipPt: clipPt, layer: .glassChrome, zOrder: 325)
+        y += 26
+
+        // 4 Quick Daylight Presets
+        let qW = (cw - 12) / 4
+        let presets: [(String, String, Double)] = [
+            ("atime.dawn", store.localized("晨光", "Dawn", "朝"), 6.5),
+            ("atime.noon", store.localized("正午", "Noon", "昼"), 13.5),
+            ("atime.dusk", store.localized("黄昏", "Dusk", "夕"), 18.2),
+            ("atime.night", store.localized("夜景", "Night", "夜"), 22.0),
+        ]
+        for (i, p) in presets.enumerated() {
+            let isCur = abs(store.aerialOptions.timeOfDay - p.2) < 1.25
+            ButtonAtom.draw(into: ctx, id: p.0, title: p.1, variant: isCur ? .primary : .secondary, rectPt: CGRect(x: cx + CGFloat(i) * (qW + 4), y: y, width: qW, height: 24), isHovered: input.hoveredID == p.0, isPressed: input.pressedID == p.0, clipPt: clipPt, layer: .glassChrome, zOrder: 322)
+        }
+        y += 30
+
+        y = drawSliderRow(ctx: ctx, input: input, behavior: aerialExagSlider, label: store.localized("垂直夸张", "Vertical Relief", "起伏誇張"), valueText: String(format: "%.1f×", aerialExagSlider.value), x: cx, y: y, width: cw, clipPt: clipPt)
+        let totalMin = Int(round(store.aerialOptions.timeOfDay * 60.0)) % (24 * 60)
+        y = drawSliderRow(ctx: ctx, input: input, behavior: aerialTimeSlider, label: store.localized("时刻 (昼夜)", "Time of Day", "時刻"), valueText: String(format: "%02d:%02d", totalMin / 60, totalMin % 60), x: cx, y: y, width: cw, clipPt: clipPt)
+        y = drawSliderRow(ctx: ctx, input: input, behavior: aerialSunAzSlider, label: store.localized("太阳方位", "Sun Azimuth", "太陽方位"), valueText: "\(Int(aerialSunAzSlider.value))°", x: cx, y: y, width: cw, clipPt: clipPt)
+        y = drawSliderRow(ctx: ctx, input: input, behavior: aerialSunElSlider, label: store.localized("太阳高度", "Sun Elevation", "太陽高度"), valueText: "\(Int(aerialSunElSlider.value))°", x: cx, y: y, width: cw, clipPt: clipPt)
+
+        // 8 Cartographer Film Grading Looks (4x2 grid)
+        ctx.drawText(store.localized("胶片观感预设", "Film Look", "フィルム調"), xPt: Float(cx), yPt: Float(y + 2), role: .semibold, sizePt: 11, color: pal.textSecondary, clipPt: clipPt, layer: .glassChrome)
+        y += 18
+        let looks: [(AerialLookID, String)] = [
+            (.natural, store.localized("自然色", "Natural", "自然")),
+            (.neutral, store.localized("中性", "Neutral", "中性")),
+            (.negative, store.localized("暖负片", "Warm", "暖調")),
+            (.slide, store.localized("反转片", "Slide", "ポジ")),
+            (.tungsten, store.localized("电影卷", "Cinema", "映画")),
+            (.faded, store.localized("褪色", "Faded", "褪色")),
+            (.mono, store.localized("黑白", "B&W", "白黒")),
+            (.sepia, store.localized("棕褐", "Sepia", "セピア")),
+        ]
+        let lW = (cw - 12) / 4
+        for (idx, item) in looks.enumerated() {
+            let col = idx % 4
+            let row = idx / 4
+            let bid = "alook.\(item.0.rawValue)"
+            let isSel = (store.aerialOptions.look == item.0)
+            ButtonAtom.draw(into: ctx, id: bid, title: item.1, variant: isSel ? .primary : .secondary, rectPt: CGRect(x: cx + CGFloat(col) * (lW + 4), y: y + CGFloat(row) * 28, width: lW, height: 24), isHovered: input.hoveredID == bid, isPressed: input.pressedID == bid, clipPt: clipPt, layer: .glassChrome, zOrder: 322)
+        }
+        y += 60
+
+        y = drawToggleRow(ctx: ctx, input: input, id: "atg.clouds", label: store.localized("云层与动态云影", "Clouds & Shadows", "雲と雲影"), isOn: store.aerialOptions.clouds, x: cx, y: y, width: cw, clipPt: clipPt)
+        y = drawToggleRow(ctx: ctx, input: input, id: "atg.haze", label: store.localized("空气透视薄雾", "Atmospheric Haze", "空気遠近"), isOn: store.aerialOptions.haze, x: cx, y: y, width: cw, clipPt: clipPt)
+        y = drawToggleRow(ctx: ctx, input: input, id: "atg.minis", label: store.localized("微缩城镇与夜灯", "Miniature Towns", "ミニチュア都市"), isOn: store.aerialOptions.miniatures, x: cx, y: y, width: cw, clipPt: clipPt)
+        y = drawToggleRow(ctx: ctx, input: input, id: "atg.stage", label: store.localized("地质剖面与展台", "Strata Plinth", "地層台座"), isOn: store.aerialOptions.stage, x: cx, y: y, width: cw, clipPt: clipPt)
+        y = drawToggleRow(ctx: ctx, input: input, id: "atg.labels", label: store.localized("3D 地名标注", "3D Place Labels", "3D 地名"), isOn: store.aerialOptions.showLabels, x: cx, y: y, width: cw, clipPt: clipPt)
+        y = drawToggleRow(ctx: ctx, input: input, id: "atg.dayCycle", label: store.localized("昼夜自动流转", "Auto Day Cycle", "昼夜循環"), isOn: store.aerialOptions.dayCycle, x: cx, y: y, width: cw, clipPt: clipPt)
+        y += 4
+
+        ButtonAtom.draw(into: ctx, id: "btn.reset3DCam", title: store.localized("重置视角 (R) · 双击飞近", "Reset View (R) · Dbl-Click Fly", "視点リセット (R)"), symbol: "view.3d", variant: .secondary, rectPt: CGRect(x: cx, y: y, width: cw, height: 26), isHovered: input.hoveredID == "btn.reset3DCam", isPressed: input.pressedID == "btn.reset3DCam", clipPt: clipPt, layer: .glassChrome, zOrder: 322)
+        return startY + cardH + 6
+    }
+
     private func drawHoloControlCard(ctx: RenderContext, input: ZeroKitFrameInput, x: CGFloat, y startY: CGFloat, width: CGFloat, clipPt: CGRect) -> CGFloat {
         let pal = ctx.palette
         let cardPad: CGFloat = 9
@@ -709,9 +787,8 @@ extension StoryKitSceneController {
         }
         y += 30
 
-        let hr = Int(townTimeSlider.value)
-        let mn = Int((townTimeSlider.value - Float(hr)) * 60)
-        y = drawSliderRow(ctx: ctx, input: input, behavior: townTimeSlider, label: store.localized("时刻 (昼夜)", "Time of Day", "時刻"), valueText: String(format: "%02d:%02d", hr % 24, mn), x: cx, y: y, width: cw, clipPt: clipPt)
+        let totalMinT3 = Int(round(store.town3DOptions.timeOfDay * 60.0)) % (24 * 60)
+        y = drawSliderRow(ctx: ctx, input: input, behavior: townTimeSlider, label: store.localized("时刻 (昼夜)", "Time of Day", "時刻"), valueText: String(format: "%02d:%02d", totalMinT3 / 60, totalMinT3 % 60), x: cx, y: y, width: cw, clipPt: clipPt)
         y = drawSliderRow(ctx: ctx, input: input, behavior: townSunAzSlider, label: store.localized("太阳方位", "Sun Azimuth", "太陽方位"), valueText: "\(Int(townSunAzSlider.value))°", x: cx, y: y, width: cw, clipPt: clipPt)
         y = drawSliderRow(ctx: ctx, input: input, behavior: townSunElSlider, label: store.localized("太阳高度", "Sun Elevation", "太陽高度"), valueText: "\(Int(townSunElSlider.value))°", x: cx, y: y, width: cw, clipPt: clipPt)
         y = drawToggleRow(ctx: ctx, input: input, id: "t3tg.haze", label: store.localized("空气透视薄雾", "Atmospheric Haze", "空気遠近"), isOn: store.town3DOptions.haze, x: cx, y: y, width: cw, clipPt: clipPt)
