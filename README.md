@@ -1,6 +1,6 @@
 # StoryKit
 
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
 [![Pre-release: v2.0.0-alpha.1](https://img.shields.io/badge/Pre--release-v2.0.0--alpha.1-blue.svg)](https://github.com/SteveShi/StoryKit/releases/tag/v2.0.0-alpha.1)
 
 [简体中文](README.zh-CN.md) · English
@@ -113,6 +113,6 @@ StoryKit/
 
 ## License
 
-- StoryKit is licensed under [MITNC-1.0](LICENSE).
+- StoryKit is licensed under [MITNC-1.1](LICENSE).
 - Upstream Cartographer generator code is licensed under the [MIT License](web/cartographer/LICENSE) by Jannchie.
 - [ZeroKit](https://github.com/OskarGroth/ZeroKit) is developed by Oskar Groth under its own license.

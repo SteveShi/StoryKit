@@ -1,6 +1,6 @@
 # StoryKit
 
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
 [![Pre-release: v2.0.0-alpha.1](https://img.shields.io/badge/Pre--release-v2.0.0--alpha.1-blue.svg)](https://github.com/SteveShi/StoryKit/releases/tag/v2.0.0-alpha.1)
 
 [English](README.md) · 简体中文
@@ -113,6 +113,6 @@ StoryKit/
 
 ## 开源协议
 
-- StoryKit 遵循 [MITNC-1.0](LICENSE) 协议。
+- StoryKit 遵循 [MITNC-1.1](LICENSE) 协议。
 - 上游 Cartographer 生成器算法由 Jannchie 编写，遵循 [MIT License](web/cartographer/LICENSE)。
 - [ZeroKit](https://github.com/OskarGroth/ZeroKit) 由 Oskar Groth 维护，遵循其独立开源协议。
