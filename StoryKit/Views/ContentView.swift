@@ -51,18 +51,59 @@ private struct ZeroKitMapHostView: NSViewRepresentable {
 
     final class Coordinator {
         var pageAdapter: StoryKitPageAdapter?
+        var scrollMonitor: Any?
+
+        func detachScrollMonitor() {
+            if let monitor = scrollMonitor {
+                NSEvent.removeMonitor(monitor)
+                scrollMonitor = nil
+            }
+        }
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.detachScrollMonitor()
     }
 
     func makeNSView(context: Context) -> NSView {
         do {
             let canvas = try ZeroKitCanvasView(frame: NSRect(x: 0, y: 0, width: 1280, height: 800))
-            canvas.allowsFree2DScroll = true
             canvas.isLightMode = isLightMode
             let adapter = StoryKitPageAdapter(sceneController)
             context.coordinator.pageAdapter = adapter
             canvas.controller = adapter
             store.isLightMode = isLightMode
             store.attachMetal(device: canvas.compositor.device, canvas: canvas)
+
+            // Intercept two-finger trackpad scroll at the AppKit host level so 2D map panning
+            // receives simultaneous (dx, dy) without modifying upstream ZeroKit.
+            context.coordinator.detachScrollMonitor()
+            context.coordinator.scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak canvas, weak sceneController] event in
+                guard let canvas, let sceneController,
+                      let window = canvas.window, event.window === window else {
+                    return event
+                }
+                let pt = canvas.windowPointToCanvasPt(event.locationInWindow)
+                guard canvas.bounds.contains(pt) else { return event }
+                sceneController.lastPointerPt = pt
+                if event.phase != .mayBegin {
+                    let isPrecise = event.hasPreciseScrollingDeltas
+                    let dx = Float(-event.scrollingDeltaX) * (isPrecise ? 1.0 : 12.0)
+                    let dy = Float(-event.scrollingDeltaY) * (isPrecise ? 1.0 : 12.0)
+                    sceneController.handleScroll(
+                        deltaX: dx,
+                        deltaY: dy,
+                        isGestureActive: event.phase == .began || event.phase == .changed,
+                        isGestureEnded: event.phase == .ended || event.phase == .cancelled,
+                        isMomentum: event.momentumPhase == .began || event.momentumPhase == .changed,
+                        isDiscrete: !isPrecise && event.phase == [] && event.momentumPhase == [],
+                        viewportPt: canvas.bounds.size
+                    )
+                }
+                canvas.inputContext?.invalidateCharacterCoordinates()
+                canvas.requestRender(immediateWake: true)
+                return nil
+            }
 
             canvas.renderHooks = CompositorRenderHooks(
                 preGlass: { [weak store, weak sceneController] pass in

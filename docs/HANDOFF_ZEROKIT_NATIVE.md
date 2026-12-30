@@ -1,8 +1,8 @@
 # StoryKit 原生架构（ZeroKit + Metal + Cartographer 无头内核）开发交接文档
 
-- **当前分支**：`feat/zerokit-native`（基于 `main`；`web/cartographer` 上游 submodule 保持 0 改动；同级 `../ZeroKit` 含 2 个增量接口改动）
+- **当前分支**：`feat/zerokit-native`（基于 `main`；`web/cartographer` 上游 submodule 与同级 `../ZeroKit` 均保持 0 改动）
 - **当前阶段**：**方案 A · P1.5（触摸板自然滚动 + 2D 自由漫游 + 全量 2D 功能与实时专题编辑对齐）已完成并通过验收，待进入 P2**
-- **本地依赖**：同级目录 `../ZeroKit`（SwiftPM 本地包，引入 `ZeroKitCore`、`ZeroKitMac`、`ZeroKitRecipes`）
+- **本地依赖**：同级目录 `../ZeroKit`（SwiftPM 本地包，已升级至 `v2.0.0+` / `d655663` 纯净上游，引入 `ZeroKitCore`、`ZeroKitMac`、`ZeroKitUI`）
 - **编译环境**：macOS 14.0+ / Swift 6.0+（`SWIFT_STRICT_CONCURRENCY: complete`）/ XcodeGen / Node + Vite 8（复用 `web/cartographer/node_modules`）
 
 ---
@@ -18,12 +18,12 @@ Cartographer Pure TS Kernel (1.3 MB / 165 modules IIFE, zero DOM/Three.js)
         │  ② 紧凑二进制 DisplayList 指令流 (4 种 Opcode) → 流式光栅化
         ▼
 Native Swift + Metal 渲染层 (MapMetalRenderer + VectorDisplayListRasterizer)
-        │  ① ZeroKitComputeKernel (storykitTerrainReliefKernel) <1 ms 晕渲/雕刻 + 7 种编辑专题底图
+        │  ① ComputeKernel (storykitTerrainReliefKernel) <1 ms 晕渲/雕刻 + 7 种编辑专题底图
         │  ② CoreGraphics + CoreText 单遍二进制流式光栅化 → 共享 MTLTexture
-        │  ③ ZeroKitShaderEffect 注入 ZeroKitCanvasView.renderHooks.preGlass
+        │  ③ ShaderEffect 注入 ZeroKitCanvasView.renderHooks.preGlass
         ▼
 ZeroKit 1-NSView Direct-to-Metal UI (StoryKitSceneController + StoryKitPageAdapter)
-        └─ 共享 6-mip Liquid Glass 模糊金字塔折射底层实时地图，真 2D 自由漫游 + NSTextInputClient，0 Hz 闲置停帧
+        └─ 共享 6-mip Liquid Glass 模糊金字塔折射底层实时地图，AppKit 2D 自由漫游 + NSTextInputClient，0 Hz 闲置停帧
 ```
 
 ---
@@ -56,14 +56,14 @@ ZeroKit 1-NSView Direct-to-Metal UI (StoryKitSceneController + StoryKitPageAdapt
     - `3 = DRAW_PATH`：`u32 dIdx, f32 opacity, u8 flags(1:fill|2:evenOdd|4:stroke|8:mat), u32 fillRGBA, u32 strokeRGBA, f32 strokeW, u8 cap, u8 join, i32 clipId, u8 dashCount, [f32...], [6*f32]`
     - `4 = DRAW_TEXT`：`u32 textIdx, u32 fontIdx, f32 x, f32 y, f32 opacity, u8 align, u8 base, u8 flags(1:fill|2:stroke|4:mat), u32 fillRGBA, u32 strokeRGBA, f32 strokeW, [6*f32]`
 - `StoryKit/Metal/MapMetalRenderer.swift`：
-  - `storykitTerrainReliefKernel`（`ZeroKitComputeKernel`）：读取零拷贝 `elevation`/`water`/`biome`/`coastDist`/`realm`/`editDelta`/`temperature`/`precipitation`/`tempDelta`/`rainDelta`/`region` 统一内存缓冲，在 GPU 上按 9 种纸图风格实时计算 Imhof 晕渲、水深涟漪、海拔等高线、政区着色与纸纹；同时精确移植 Cartographer 编辑视图的 **7 种专题底图**（`editorThematicMode 0..6`：纸图、海拔 `ELEV_RAMP`+等高线、气温 `TEMP_RAMP`+等温线、降水 `RAIN_RAMP`、生物群系、大洲 `REGION_COLORS`、陆海草图遮罩）。
-  - `storykitMapViewportFragment`（`ZeroKitShaderEffect`，挂接于 `renderHooks.preGlass`）：渲染工作室点阵底板、纸面投影、GPU 地形与矢量叠加层合成（编辑专题模式按 `hideVectorOverlay` 自动切换为纯 GPU 专题图）、以及实时笔刷预览圆环。
+  - `storykitTerrainReliefKernel`（`ComputeKernel`）：读取零拷贝 `elevation`/`water`/`biome`/`coastDist`/`realm`/`editDelta`/`temperature`/`precipitation`/`tempDelta`/`rainDelta`/`region` 统一内存缓冲，在 GPU 上按 9 种纸图风格实时计算 Imhof 晕渲、水深涟漪、海拔等高线、政区着色与纸纹；同时精确移植 Cartographer 编辑视图的 **7 种专题底图**（`editorThematicMode 0..6`：纸图、海拔 `ELEV_RAMP`+等高线、气温 `TEMP_RAMP`+等温线、降水 `RAIN_RAMP`、生物群系、大洲 `REGION_COLORS`、陆海草图遮罩）。
+  - `storykitMapViewportFragment`（`ShaderEffect`，挂接于 `renderHooks.preGlass`）：渲染工作室点阵底板、纸面投影、GPU 地形与矢量叠加层合成（编辑专题模式按 `hideVectorOverlay` 自动切换为纯 GPU 专题图）、以及实时笔刷预览圆环。
   - 提供 `updateLiveClimateDelta`、`updateLiveRegions` 120 Hz 实时 GPU 预览更新，以及双向坐标投影（`worldGridToScreen`、`screenPointToMapMeters`、`mapMetersToScreen`）。
 
 ### 2.4 ZeroKit 界面与宿主工程（P1.5 模块化全量 2D 交互）
 - `StoryKit/Scene/StoryKitState.swift` + `StoryKit/Scene/StoryKitState+P15.swift`：中央状态管理（异步生成取消令牌、三模块切换、世界 5-Tab / 气候与大洲笔刷实时 GPU 预览 / 地理区域 / 草图 / 定稿 / 探针 / PlaceCard 进聚落 / 标注拖拽 / Undo-Redo、聚落 5-Tab / 要素计数 / 成长时间轴 / 区域编辑 / 探针、生长 2-Tab / 手绘工具 / 播放倍速 / Undo-Redo、插件重载、`.storykit` 含完整编辑持久化、`--mode world_nature|world_human|world_appearance` 无头切页钩子）。
 - `StoryKit/Scene/StoryKitSceneController.swift` + `StoryKitInspectors.swift` + `StoryKitOverlays.swift` + `StoryKitPageAdapter.swift`：
-  - 接入 `ZeroKitCanvasView.allowsFree2DScroll = true` 与 `handleFreeScroll`，修复 macOS 自然滚动方向并实现真 2D 双指自由平移；
+  - 在 `ContentView.swift` 宿主层通过 `NSEvent.addLocalMonitorForEvents(matching: .scrollWheel)` 接管画布双指滚轮事件，不侵入 `ZeroKit` 源码即可实现 macOS 自然滚动与真 2D 斜向自由漫游；
   - 通过 `StoryKitPageAdapter` 接入原生 `NSTextInputClient`（CJK IME 种子输入、城镇搜索、区域/大洲/标注改名）；
   - 顶部工具栏包含世界名、显式 `种子` 标签与 `tf.seed` 输入框、种子回退/编辑撤销/重做/随机/PNG/SVG/世界库/插件/中英切换；
   - 编辑模式下侧边栏顶部渲染**强调色高亮「实时编辑工作台」置顶卡片**（统一 3 行快捷工具栏、7 种专题底图切换、笔刷大小/强度滑块、标注拖拽开关、撤销/重做/清编辑与选中标注检查器），画布侧同步叠加 **AABB 避让 + 地图框严格裁剪的可拖拽地名标注胶囊** 与底部专题色带图例条；
@@ -71,17 +71,13 @@ ZeroKit 1-NSView Direct-to-Metal UI (StoryKitSceneController + StoryKitPageAdapt
 - `StoryKit/App/StoryKitApp.swift`、`StoryKit/Views/ContentView.swift`、`StoryKit/App/AppCommands.swift`、`StoryKit/Views/SettingsView.swift`：原生 macOS 宿主、菜单、`Settings` 实时联动与 `--agent-inspect` 入口（`WhatsNewSheetView` 保持在 Help 菜单）。
 - `StoryKit/StoryKit.entitlements` & `project.yml`：开启 `com.apple.security.cs.allow-jit`（Hardened Runtime 下 JSC FTL JIT 必需）与 `libz.tbd`；排除旧 `Resources/web`、`Bridge/` 与 `StoryKitWebView.swift`（保留在仓库未删，待最终切换合并时统一清理）。
 
-### 2.5 本地 `../ZeroKit` 增量适配
-- `../ZeroKit/Sources/ZeroKitMac/ZeroKitPageController.swift`：协议、默认实现与 `ZeroKitMacSceneControllerAdapter` 新增 `handleFreeScroll(deltaX:deltaY:phase:momentumPhase:isPrecise:viewportPt:)`。
-- `../ZeroKit/Sources/ZeroKitMac/ZeroKitCanvasView.swift`：新增 `public var allowsFree2DScroll: Bool = false`，开启后绕过单轴锁定并同时转发 `(dx, dy)` 至 `handleFreeScroll`。
-
 ---
 
 ## 3. 实测验收基线
 
-Release 构建产物：`/tmp/StoryKitDerivedData/Build/Products/Release/StoryKit.app`（整包 **13 MB** = 9.2 MB 二进制 + 1.3 MB 内核（165 模块 / 1306.8 KB）+ 1.9 MB 地球 15′ 数据 + 0.5 MB 图标与资源）。
+Release 构建产物：`/tmp/StoryKitDerivedData/Build/Products/Release/StoryKit.app`（整包 **12 MB** = 7.8 MB 二进制 + 1.3 MB 内核（165 模块 / 1306.8 KB）+ 1.9 MB 地球 15′ 数据 + 0.5 MB 图标与资源）。
 
-P1.5 完整合入并完成视觉自检后，无头 Metal 自动化回归覆盖 5 种视图模式（`world` / `world_nature` / `earth` / `settlement` / `grow`）及交互点击链路（`grp.wmode_edit` 切编辑工作台、`grp.cbrush_warm` 切气温专题底图），**全部通过 5/5 ZeroKit 不变量（`allPassed: true`、`failures: 0`，CPU 帧编码 `0.14–0.61 ms`）**，截图核验无截断、无重叠、编辑标注严格裁剪在地图框内。
+升级至 ZeroKit `v2.0.0+`（`d655663`）并完成视觉自检后，无头 Metal 自动化回归覆盖深/浅色 7 组场景（`world` / `world` 浅色 / `world_nature` / `earth` / `settlement` / `grow` / 编辑态 `grp.wmode_edit`），**全部通过 5/5 ZeroKit 不变量（`allPassed: true`、`failures: 0`，CPU 帧编码 `0.15–0.20 ms`）**，截图核验无截断、无重叠、编辑标注严格裁剪在地图框内。
 
 下表保留核心渲染管线的物理内存基线（`phys_footprint`）：
 
@@ -140,11 +136,11 @@ APP=/tmp/StoryKitDerivedData/Build/Products/Release/StoryKit.app/Contents/MacOS/
    - `PoliticalMode` 为 `'realms' | 'cultures'`（复数 `'realms'`）；
    - `gen/polity.ts` 导出的是 `realmPolity`（不是 `polityAt`）；
    - 装饰图框开关通过 `encodeDisplayListBinary` 的 `includeFurniture` 控制，切勿把带浏览器外框的 `buildAtlasChrome` 合并进 `buildAtlasVector`。
-4. **ZeroKit `scrollWheel` 符号约定与 2D 自由漫游**：`ZeroKitCanvasView.scrollWheel` 已把 `NSEvent.scrollingDeltaX/Y` 取反到滚动偏移空间（`+deltaY` = 向下滚 / 内容上移）。因此 `StoryKitSceneController.handleScroll` 须按 `sidebarScrollY + deltaY`、`camera.pan(-dx, -dy)`、`deltaY < 0` 放大处理，并保持 `canvas.allowsFree2DScroll = true`。
+4. **ZeroKit 滚动符号约定与零侵入 2D 自由漫游**：`ContentView.swift` 中的本地 `.scrollWheel` 监听与 `ZeroKitCanvasView` 统一将 `NSEvent.scrollingDeltaX/Y` 取反到滚动偏移空间（`+deltaY` = 向下滚 / 内容上移），直接转发 `(dx, dy)` 给 `StoryKitSceneController.handleScroll` 并调用 `canvas.requestRender(immediateWake: true)`。`StoryKitSceneController.handleScroll` 须按 `sidebarScrollY + deltaY`、`camera.pan(-dx, -dy)`、`deltaY < 0` 放大处理，无需修改 `../ZeroKit`。
 5. **所有浮动 UI 必须登记进 `isPointInChrome(_:)`**：位于顶栏（`y <= 64`）与侧栏之外的任意可点 `HitRegion`（如模式切换胶囊 `lastModePillRect`、底部时间轴/工具栏 `lastBottomBarRect`、城镇卡片 `lastPlaceCardRect`）必须加入 `isPointInChrome(_:)`，否则 `handlePointerDown` 会把点击当作画布拖拽吞掉。
-6. **原生 CJK 输入法必须通过 `StoryKitPageAdapter` 桥接**：不要回退到默认的 `ZeroKitMacSceneControllerAdapter`，否则会丢失 `NSTextInputClient` 组合输入与 `handleFreeScroll` 回调。
+6. **原生 CJK 输入法必须通过 `StoryKitPageAdapter` 桥接**：不要回退到默认的 `ZeroKitMacSceneControllerAdapter`，否则会丢失 `NSTextInputClient` 组合输入。
 7. **无头 JSC 无 Web API `btoa`/`atob`**：编辑状态导出/导入的 Base64 编解码在 `Scripts/kernel-entry.ts` 中使用纯 JS `bytesToB64`/`b64ToBytes`，切勿直接调用 `btoa`。
-8. **ZeroKit `AppleWindowMaterialVariant`**：只有 `.sidebarGlass` / `.windowBackground` / `.underWindowBackground` / `.menuBarProgressiveScrim`；浮动胶囊工具栏使用 `ctx.addLiquidGlass(...)`。
+8. **ZeroKit v2 API 命名与材质约定**：库模块为 `ZeroKitUI`（原 `ZeroKitRecipes` 已更名），GPU 管线类型使用 `ComputeKernel` / `ShaderEffect` / `ComputeError`，安全区类型为 `DirectionalInsets`，背景样式直接赋枚举 `ctx.backdrop.style = .solid`；`AppleWindowMaterialVariant` 仅含 `.sidebarGlass` / `.windowBackground` / `.underWindowBackground` / `.menuBarProgressiveScrim`，浮动胶囊工具栏使用 `ctx.addLiquidGlass(...)`。
 9. **无头模式防竞态**：`--agent-inspect` 调用 `attachMetal(..., autoBoot: false)`，避免异步 `startInitialBoot()` 与 `runHeadlessBootstrapSync(modeArg:)` 竞争。
 10. **严禁修改 `web/cartographer` submodule**：所有内核适配与裁剪均在 `Scripts/kernel-entry.ts` 和 `Scripts/build-kernel.mjs` 内完成，保证后续可继续同步上游更新。
 

@@ -4,7 +4,6 @@ import ZeroKitCore
 import ZeroKitMac
 
 /// macOS `ZeroKitPageController` bridge for `StoryKitSceneController`, unlocking:
-/// - Simultaneous 2D free trackpad scroll (`handleFreeScroll`)
 /// - Native macOS `NSTextInputClient` CJK IME for Seed, Town Search & Rename text inputs
 @MainActor
 public final class StoryKitPageAdapter: ZeroKitPageController {
@@ -28,7 +27,7 @@ public final class StoryKitPageAdapter: ZeroKitPageController {
         focusedID: String?,
         pointerPt: CGPoint?
     ) {
-        let insets = ZeroKitEdgeInsets(
+        let insets = DirectionalInsets(
             top: ctx.topSafeAreaPt,
             leading: ctx.leadingSafeAreaPt,
             bottom: 0,
@@ -108,25 +107,6 @@ public final class StoryKitPageAdapter: ZeroKitPageController {
         sceneController.handleScroll(
             deltaX: deltaX,
             deltaY: 0,
-            isGestureActive: phase == .began || phase == .changed,
-            isGestureEnded: phase == .ended || phase == .cancelled,
-            isMomentum: momentumPhase == .began || momentumPhase == .changed,
-            isDiscrete: !isPrecise && phase == [] && momentumPhase == [],
-            viewportPt: viewportPt
-        )
-    }
-
-    public func handleFreeScroll(
-        deltaX: Float,
-        deltaY: Float,
-        phase: NSEvent.Phase,
-        momentumPhase: NSEvent.Phase,
-        isPrecise: Bool,
-        viewportPt: CGSize
-    ) {
-        sceneController.handleScroll(
-            deltaX: deltaX,
-            deltaY: deltaY,
             isGestureActive: phase == .began || phase == .changed,
             isGestureEnded: phase == .ended || phase == .cancelled,
             isMomentum: momentumPhase == .began || momentumPhase == .changed,

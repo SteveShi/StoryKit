@@ -22,7 +22,6 @@ struct StoryKitApp: App {
                     StoryKitPageAdapter(inspectScene)
                 },
                 configure: { canvas, _, _ in
-                    canvas.allowsFree2DScroll = true
                     inspectStore.isLightMode = canvas.isLightMode
                     inspectStore.attachMetal(device: canvas.compositor.device, canvas: canvas, autoBoot: false)
                     inspectStore.runHeadlessBootstrapSync(modeArg: modeArg)

@@ -9,8 +9,8 @@ import simd
 @MainActor
 public final class MapMetalRenderer {
     public let device: MTLDevice
-    private let computeKernel: ZeroKitComputeKernel
-    private let viewportEffect: ZeroKitShaderEffect
+    private let computeKernel: ComputeKernel
+    private let viewportEffect: ShaderEffect
 
     // Terrain field GPU buffers (Apple Silicon unified memory, zero copy)
     public private(set) var fieldW: Int = 0
@@ -97,12 +97,12 @@ public final class MapMetalRenderer {
 
     public init(device: MTLDevice) throws {
         self.device = device
-        self.computeKernel = try ZeroKitComputeKernel(
+        self.computeKernel = try ComputeKernel(
             device: device,
             mslSource: Self.terrainComputeMSL,
             kernelFunction: "storykitTerrainReliefKernel"
         )
-        self.viewportEffect = try ZeroKitShaderEffect(
+        self.viewportEffect = try ShaderEffect(
             device: device,
             mslSource: Self.viewportFragmentMSL,
             fragmentFunction: "storykitMapViewportFragment",
@@ -118,7 +118,7 @@ public final class MapMetalRenderer {
         fbDesc.usage = [.shaderRead]
         fbDesc.storageMode = .shared
         guard let fb = device.makeTexture(descriptor: fbDesc) else {
-            throw ZeroKitComputeError.allocationFailed("Failed to create fallback texture")
+            throw ComputeError.allocationFailed("Failed to create fallback texture")
         }
         var zeros: [UInt32] = [0, 0, 0, 0]
         fb.replace(region: MTLRegionMake2D(0, 0, 2, 2), mipmapLevel: 0, withBytes: &zeros, bytesPerRow: 8)

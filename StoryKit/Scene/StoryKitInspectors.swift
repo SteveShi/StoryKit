@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import ZeroKitCore
 import ZeroKitMac
-import ZeroKitRecipes
+import ZeroKitUI
 import simd
 
 // MARK: - Inspector Sidebar (World 5 Tabs / Settlement 5 Tabs / Grow 2 Tabs) & Right Drawers

@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import ZeroKitCore
 import ZeroKitMac
-import ZeroKitRecipes
+import ZeroKitUI
 import simd
 
 /// Pure Direct-to-Metal `ZeroKitSceneController` powering StoryKit's native macOS UI (P1.5 Full 2D Parity):
@@ -310,7 +310,7 @@ public final class StoryKitSceneController: ZeroKitSceneController {
 
     public func buildScene(ctx: RenderContext, input: ZeroKitFrameInput) {
         lastViewportPt = input.viewportPt
-        ctx.backdrop.style = BackdropStyle.solid.rawValue
+        ctx.backdrop.style = .solid
         ctx.drawsDefaultFocusRing = true
         sliderTracks.removeAll(keepingCapacity: true)
         textInputContexts.removeAll(keepingCapacity: true)

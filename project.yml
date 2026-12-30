@@ -28,7 +28,7 @@ targets:
       - package: ZeroKit
         product: ZeroKitMac
       - package: ZeroKit
-        product: ZeroKitRecipes
+        product: ZeroKitUI
       - sdk: JavaScriptCore.framework
       - sdk: Metal.framework
       - sdk: QuartzCore.framework
