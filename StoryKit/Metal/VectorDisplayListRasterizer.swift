@@ -260,6 +260,237 @@ public enum VectorDisplayListRasterizer {
         return RasterResult(width: outW, height: outH, bytesPerRow: bytesPerRow, bgraPixels: pixels)
     }
 
+    // Persistent cross-frame caches to eliminate per-frame CTFont & SVG path parsing churn during 120Hz pan/zoom.
+    nonisolated(unsafe) private static var sharedFontCache: [String: CTFont] = [:]
+    private static let sharedFontLock = NSLock()
+    nonisolated(unsafe) private static let sharedPathCache: NSCache<NSString, CGPath> = {
+        let c = NSCache<NSString, CGPath>()
+        c.countLimit = 4096
+        return c
+    }()
+
+    /// Streams viewport-space Canvas2D binary opcodes (opcodes 3..10) into a transparent premultiplied BGRA8 buffer
+    /// at exact native pixel dimensions for dynamic LOD vector detail, dynamic labels, and dynamic chrome.
+    public static func rasterizeViewportBinary(
+        widthPx: Int,
+        heightPx: Int,
+        opsBuffer: UnsafeRawBufferPointer,
+        strings: [String]
+    ) -> RasterResult? {
+        let outW = max(1, widthPx)
+        let outH = max(1, heightPx)
+        let bytesPerRow = outW * 4
+        var pixels = Data(count: bytesPerRow * outH)
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+
+        let ok = pixels.withUnsafeMutableBytes { buf -> Bool in
+            guard let base = buf.baseAddress,
+                  let ctx = CGContext(
+                      data: base,
+                      width: outW,
+                      height: outH,
+                      bitsPerComponent: 8,
+                      bytesPerRow: bytesPerRow,
+                      space: colorSpace,
+                      bitmapInfo: bitmapInfo
+                  ) else {
+                return false
+            }
+
+            ctx.setAllowsAntialiasing(true)
+            ctx.setShouldAntialias(true)
+            ctx.setAllowsFontSmoothing(true)
+            ctx.setShouldSmoothFonts(true)
+            ctx.interpolationQuality = .high
+
+            // Flip Y to match Canvas2D top-left pixel origin
+            ctx.translateBy(x: 0, y: CGFloat(outH))
+            ctx.scaleBy(x: 1, y: -1)
+            let baseCTM = ctx.ctm
+
+            var saveDepth = 0
+
+            var pos = 0
+            let len = opsBuffer.count
+
+            @inline(__always) func readU8() -> UInt8 {
+                guard pos < len else { return 0 }
+                let v = opsBuffer.load(fromByteOffset: pos, as: UInt8.self)
+                pos += 1
+                return v
+            }
+            @inline(__always) func readU32() -> UInt32 {
+                guard pos + 4 <= len else { pos = len; return 0 }
+                let v = opsBuffer.loadUnaligned(fromByteOffset: pos, as: UInt32.self)
+                pos += 4
+                return UInt32(littleEndian: v)
+            }
+            @inline(__always) func readI32() -> Int32 {
+                Int32(bitPattern: readU32())
+            }
+            @inline(__always) func readF32() -> Float {
+                Float(bitPattern: readU32())
+            }
+            @inline(__always) func readMatrix() -> CGAffineTransform {
+                let a = CGFloat(readF32())
+                let b = CGFloat(readF32())
+                let c = CGFloat(readF32())
+                let d = CGFloat(readF32())
+                let tx = CGFloat(readF32())
+                let ty = CGFloat(readF32())
+                return CGAffineTransform(a: a, b: b, c: c, d: d, tx: tx, ty: ty)
+            }
+
+            while pos < len {
+                let op = readU8()
+                switch op {
+                case 3: // DRAW_PATH
+                    let dIdx = Int(readU32())
+                    let opacity = CGFloat(readF32())
+                    let flags = readU8()
+                    let fillRGBA = readU32()
+                    let strokeRGBA = readU32()
+                    let strokeW = CGFloat(readF32())
+                    let capCode = readU8()
+                    let joinCode = readU8()
+                    _ = readI32() // clipId unused in viewport stream
+                    let dashCount = Int(readU8())
+                    var dash: [CGFloat] = []
+                    if dashCount > 0 {
+                        dash.reserveCapacity(dashCount)
+                        for _ in 0..<dashCount { dash.append(CGFloat(readF32())) }
+                    }
+                    let mat: CGAffineTransform? = ((flags & 8) != 0) ? readMatrix() : nil
+
+                    guard dIdx >= 0, dIdx < strings.count else { continue }
+                    let hasFill = (flags & 1) != 0
+                    let evenOdd = (flags & 2) != 0
+                    let hasStroke = (flags & 4) != 0
+
+                    ctx.saveGState()
+                    if opacity < 0.999 { ctx.setAlpha(opacity) }
+                    if let mat { ctx.concatenate(mat) }
+
+                    let cgPath = parseSVGPath(strings[dIdx])
+                    if hasFill {
+                        let (r, g, b, a) = unpackRGBA(fillRGBA)
+                        if a > 0.001 {
+                            ctx.setFillColor(red: r, green: g, blue: b, alpha: a)
+                            ctx.addPath(cgPath)
+                            ctx.fillPath(using: evenOdd ? .evenOdd : .winding)
+                        }
+                    }
+                    if hasStroke && strokeW > 0.001 {
+                        let (r, g, b, a) = unpackRGBA(strokeRGBA)
+                        if a > 0.001 {
+                            ctx.setStrokeColor(red: r, green: g, blue: b, alpha: a)
+                            ctx.setLineWidth(strokeW)
+                            ctx.setLineCap(capCode == 1 ? .round : (capCode == 2 ? .square : .butt))
+                            ctx.setLineJoin(joinCode == 1 ? .round : (joinCode == 2 ? .bevel : .miter))
+                            ctx.setLineDash(phase: 0, lengths: dash)
+                            ctx.addPath(cgPath)
+                            ctx.strokePath()
+                        }
+                    }
+                    ctx.restoreGState()
+
+                case 4: // DRAW_TEXT
+                    let textIdx = Int(readU32())
+                    let fontIdx = Int(readU32())
+                    let x = Double(readF32())
+                    let y = Double(readF32())
+                    let opacity = CGFloat(readF32())
+                    let alignCode = readU8()
+                    let baseCode = readU8()
+                    let flags = readU8()
+                    let fillRGBA = readU32()
+                    let strokeRGBA = readU32()
+                    let strokeW = CGFloat(readF32())
+                    let mat: CGAffineTransform? = ((flags & 4) != 0) ? readMatrix() : nil
+
+                    guard textIdx >= 0, textIdx < strings.count,
+                          fontIdx >= 0, fontIdx < strings.count else { continue }
+                    let text = strings[textIdx]
+                    guard !text.isEmpty else { continue }
+
+                    ctx.saveGState()
+                    if opacity < 0.999 { ctx.setAlpha(opacity) }
+                    if let mat { ctx.concatenate(mat) }
+
+                    drawTextItem(
+                        text: text,
+                        x: x,
+                        y: y,
+                        fontSpec: strings[fontIdx],
+                        alignCode: alignCode,
+                        baseCode: baseCode,
+                        hasFill: (flags & 1) != 0,
+                        fillRGBA: fillRGBA,
+                        hasStroke: (flags & 2) != 0,
+                        strokeRGBA: strokeRGBA,
+                        strokeWidth: strokeW,
+                        fontCache: &sharedFontCache,
+                        fontLock: sharedFontLock,
+                        in: ctx
+                    )
+                    ctx.restoreGState()
+
+                case 5: // SAVE
+                    ctx.saveGState()
+                    saveDepth += 1
+
+                case 6: // RESTORE
+                    if saveDepth > 0 {
+                        ctx.restoreGState()
+                        saveDepth -= 1
+                    }
+
+                case 7: // SET_TRANSFORM
+                    let m = readMatrix()
+                    let cur = ctx.ctm
+                    let det = cur.a * cur.d - cur.b * cur.c
+                    if abs(det) > 1e-9 {
+                        let delta = m.concatenating(baseCTM).concatenating(cur.inverted())
+                        ctx.concatenate(delta)
+                    }
+
+                case 8: // CLIP_PATH
+                    let dIdx = Int(readU32())
+                    let evenOdd = readU8() != 0
+                    if dIdx >= 0 && dIdx < strings.count {
+                        ctx.addPath(parseSVGPath(strings[dIdx]))
+                        ctx.clip(using: evenOdd ? .evenOdd : .winding)
+                    }
+
+                case 9: // CLIP_RECT
+                    let rx = CGFloat(readF32())
+                    let ry = CGFloat(readF32())
+                    let rw = CGFloat(readF32())
+                    let rh = CGFloat(readF32())
+                    ctx.clip(to: CGRect(x: rx, y: ry, width: rw, height: rh))
+
+                case 10: // CONCAT_TRANSFORM
+                    let m = readMatrix()
+                    ctx.concatenate(m)
+
+                default:
+                    pos = len
+                }
+            }
+
+            while saveDepth > 0 {
+                ctx.restoreGState()
+                saveDepth -= 1
+            }
+            return true
+        }
+
+        guard ok else { return nil }
+        return RasterResult(width: outW, height: outH, bytesPerRow: bytesPerRow, bgraPixels: pixels)
+    }
+
     public static func makeTexture(device: MTLDevice, from raster: RasterResult) -> MTLTexture? {
         let desc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm,
@@ -341,13 +572,17 @@ public enum VectorDisplayListRasterizer {
         in ctx: CGContext
     ) {
         let ctFont = CartographerKernel.resolveCTFont(spec: fontSpec, cache: &fontCache, lock: fontLock)
-        let measureAttrs: [CFString: Any] = [kCTFontAttributeName: ctFont]
-        let measureStr = CFAttributedStringCreate(nil, text as CFString, measureAttrs as CFDictionary)!
-        let measureLine = CTLineCreateWithAttributedString(measureStr)
+        // Build ONE CTLine per text draw using context foreground color (3x fewer CoreText allocations!)
+        let attrs: [CFString: Any] = [
+            kCTFontAttributeName: ctFont,
+            kCTForegroundColorFromContextAttributeName: kCFBooleanTrue as Any,
+        ]
+        let attrStr = CFAttributedStringCreate(nil, text as CFString, attrs as CFDictionary)!
+        let line = CTLineCreateWithAttributedString(attrStr)
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
         var leading: CGFloat = 0
-        let width = CGFloat(CTLineGetTypographicBounds(measureLine, &ascent, &descent, &leading))
+        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
 
         var drawX = CGFloat(x)
         if alignCode == 1 { drawX -= width * 0.5 }
@@ -369,17 +604,10 @@ public enum VectorDisplayListRasterizer {
         if hasStroke && strokeWidth > 0.05 {
             let (r, g, b, a) = unpackRGBA(strokeRGBA)
             if a > 0.01 {
-                let strokeCG = CGColor(red: r, green: g, blue: b, alpha: a)
-                let attrs: [CFString: Any] = [
-                    kCTFontAttributeName: ctFont,
-                    kCTForegroundColorAttributeName: strokeCG,
-                ]
-                let attrStr = CFAttributedStringCreate(nil, text as CFString, attrs as CFDictionary)!
-                let line = CTLineCreateWithAttributedString(attrStr)
                 ctx.setTextDrawingMode(.stroke)
                 ctx.setLineWidth(strokeWidth)
                 ctx.setLineJoin(.round)
-                ctx.setStrokeColor(strokeCG)
+                ctx.setStrokeColor(red: r, green: g, blue: b, alpha: a)
                 ctx.textPosition = .zero
                 CTLineDraw(line, ctx)
             }
@@ -388,15 +616,8 @@ public enum VectorDisplayListRasterizer {
         if hasFill {
             let (r, g, b, a) = unpackRGBA(fillRGBA)
             if a > 0.01 {
-                let fillCG = CGColor(red: r, green: g, blue: b, alpha: a)
-                let attrs: [CFString: Any] = [
-                    kCTFontAttributeName: ctFont,
-                    kCTForegroundColorAttributeName: fillCG,
-                ]
-                let attrStr = CFAttributedStringCreate(nil, text as CFString, attrs as CFDictionary)!
-                let line = CTLineCreateWithAttributedString(attrStr)
                 ctx.setTextDrawingMode(.fill)
-                ctx.setFillColor(fillCG)
+                ctx.setFillColor(red: r, green: g, blue: b, alpha: a)
                 ctx.textPosition = .zero
                 CTLineDraw(line, ctx)
             }
@@ -407,6 +628,19 @@ public enum VectorDisplayListRasterizer {
     // MARK: - Fast SVG Path Parser
 
     private static func parseSVGPath(_ d: String) -> CGPath {
+        if d.utf8.count <= 2048 {
+            let key = d as NSString
+            if let cached = sharedPathCache.object(forKey: key) {
+                return cached
+            }
+            let built = parseSVGPathUncached(d)
+            sharedPathCache.setObject(built, forKey: key)
+            return built
+        }
+        return parseSVGPathUncached(d)
+    }
+
+    private static func parseSVGPathUncached(_ d: String) -> CGPath {
         let path = CGMutablePath()
         let bytes = Array(d.utf8)
         let n = bytes.count

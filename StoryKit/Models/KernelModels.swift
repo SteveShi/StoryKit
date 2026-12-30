@@ -1228,6 +1228,8 @@ public struct MapSheetMeta: Codable, Sendable {
     public let clipCount: Int
     public let opsBytes: Int
     public let stringCount: Int
+    public let labelK: Double?
+    public let chromeRimPt: Double?
 
     public var paperRGB: SIMD3<Float> {
         guard paper.count >= 3 else { return SIMD3<Float>(0.93, 0.91, 0.85) }
@@ -1238,6 +1240,37 @@ public struct MapSheetMeta: Codable, Sendable {
 public struct RasterizedMapPacket: Sendable {
     public let meta: MapSheetMeta
     public let raster: VectorDisplayListRasterizer.RasterResult
+}
+
+public struct ViewportOverlayMeta: Codable, Sendable {
+    public let elapsedMs: Int
+    public let widthPx: Int
+    public let heightPx: Int
+    public let rimPt: Double?
+    public let opsBytes: Int
+    public let stringCount: Int
+}
+
+public struct ViewportOverlayPacket: Sendable {
+    public let meta: ViewportOverlayMeta
+    public let raster: VectorDisplayListRasterizer.RasterResult
+}
+
+public struct ViewportDualOverlayMeta: Codable, Sendable {
+    public let elapsedMs: Int
+    public let rimPt: Double
+    public let labelsWidthPx: Int
+    public let labelsHeightPx: Int
+    public let labelsRectPt: [Double]
+    public let chromeWidthPx: Int
+    public let chromeHeightPx: Int
+    public let chromeRectPt: [Double]
+}
+
+public struct ViewportDualOverlayPacket: Sendable {
+    public let meta: ViewportDualOverlayMeta
+    public let labelsRaster: VectorDisplayListRasterizer.RasterResult
+    public let chromeRaster: VectorDisplayListRasterizer.RasterResult
 }
 
 /// Persisted `.storykit` / `.carto` project payload for native save/open & library entries.
@@ -1484,4 +1517,40 @@ public struct Town3DMeshBuffers: Sendable {
         self.treeInst = treeInst
         self.treeAttr = treeAttr
     }
+}
+
+public struct AerialCityKitModel: Codable, Sendable {
+    public let name: String
+    public let x: Double
+    public let y: Double
+    public let kind: String
+    public let weight: Double
+    public let roof: String         // "gable" | "hip" | "flat"
+    public let plan: String         // "grid" | "organic"
+    public let landmark: String     // "spire" | "dome" | "pagoda" | "keep"
+    public let walls: [String]
+    public let roofs: [String]
+    public let landmarkRoof: String
+    public let rampart: String
+    public let size: [Double]       // [hw, hd, hh]
+}
+
+public struct AerialBundleMeta: Codable, Sendable {
+    public let W: Int
+    public let H: Int
+    public let colorW: Int
+    public let colorH: Int
+    public let kmPerCell: Double
+    public let seed: String
+    public let elapsedMs: Int
+    public let cities: [AerialCityKitModel]
+}
+
+public struct AerialBundleData: Sendable {
+    public let meta: AerialBundleMeta
+    public let relief: Data        // Float32 [W * H]
+    public let colorRGBA: Data     // UInt8 [colorW * colorH * 4]
+    public let maskRGBA: Data      // UInt8 [W * H * 4] (forest, sand, arid, horizonAO)
+    public let mask2RGBA: Data     // UInt8 [W * H * 4] (riparian, 0, wetland, saltflat)
+    public let roadRiverRGBA: Data // UInt8 [colorW * colorH * 4] (road, major, river, carve)
 }

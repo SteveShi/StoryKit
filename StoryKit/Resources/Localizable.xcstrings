@@ -653,13 +653,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Upgraded to Cartographer 0.7.0 with IBL/PBR lighting, inked & painted 3D town dioramas, regional architecture, leaf-spray trees, and livestock."
+            "value" : "Rebuilt directly on ZeroKit + Metal + headless JavaScriptCore (zero WebView/Three.js), delivering 120 Hz Liquid Glass UI, 0 Hz idle power, and a compact ~12 MB app footprint."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "引擎同步至 Cartographer 0.7.0，新增 PBR/IBL 光影、手绘水墨 3D 城镇沙盘、地域建筑、叶簇树冠与牧群细节。"
+            "value" : "基于 ZeroKit + 原生 Metal + 无头 JavaScriptCore 重写（零 WebView / Three.js），支持 120 Hz 液态玻璃交互、闲置 0 Hz 停帧与约 12 MB 轻量体积。"
           }
         }
       }
@@ -670,13 +670,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "3D Town & World Dioramas"
+            "value" : "Native Metal & ZeroKit Engine"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "3D 城镇与世界沙盘升级"
+            "value" : "原生 Metal + ZeroKit 引擎"
           }
         }
       }
@@ -687,13 +687,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New Plugin Kernel with switchable Occident, East Asia, Classic, and Isekai setting packs, plus undo/redo and town search."
+            "value" : "Dynamic 5-layer pure-vector 2D viewport LOD with world-locked 120 Hz labels, live scalebars & lat/lon ticks, plus real-time GPU terrain, climate, continent, and area editing."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "引入全新插件内核，支持西方、东亚、古典与异世界设定包，并新增撤销/重做、未保存保护与城镇检索。"
+            "value" : "5 层动态纯矢量 2D 视口重绘，支持 120 Hz 紧贴地名、实时动态比例尺与经纬刻度，以及实时 GPU 地形/气候/大洲/区域编辑工作台。"
           }
         }
       }
@@ -704,13 +704,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Plugin Kernel & Setting Packs"
+            "value" : "Dynamic 2D Vector LOD & Live Editor"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "插件内核与多世界观设定包"
+            "value" : "动态 2D 矢量重绘与实时编辑"
           }
         }
       }
@@ -721,13 +721,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nine paper map styles including Old Chinese Atlas (Yutu), Political, and Strategy maps, with Imhof relief shading, Tanaka contours, and self-hosted fonts."
+            "value" : "Cinema-grade native Metal 3D World Aerial Sandbox (GPU erosion bake, Beer-Lambert water, 3D volumetric clouds, cultural towns & forests), 3D Hologram, and 3D Town Sandbox."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "扩充至九款纸质地图风格（新增古舆图、政区地图集与战略图），引入 Imhof 山影晕渲、Tanaka 等高线与自托管离线字体。"
+            "value" : "电影级原生 Metal 3D 鸟瞰沙盘（GPU 侵蚀烘焙、光学水体、3D 体积云、微缩城镇与密林）、3D 全息投影台与 3D 聚落沙盘。"
           }
         }
       }
@@ -738,13 +738,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nine Paper Styles & Offline Fonts"
+            "value" : "Native Metal 3D Sandboxes"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "九款制图风格与自托管离线字体"
+            "value" : "全原生 Metal 3D 沙盘与全息台"
           }
         }
       }
@@ -755,13 +755,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Redesigned Roku UI panels with native macOS menus, confirmation dialogs, drag-and-drop project opening, and synced preferences."
+            "value" : "Full World, Settlement, and Grow workflows with 9 paper styles, real Earth topography, native CJK IME, local World Library, and PNG/SVG export."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "全面适配全新 Roku UI 面板、macOS 原生确认弹窗、拖拽打开工程与实时偏好同步。"
+            "value" : "完整覆盖世界、聚落与生长三大模式，支持九款纸图风格、真实地球数据、原生 CJK 输入法、本地世界库与 PNG/SVG 导出。"
           }
         }
       }
@@ -772,13 +772,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Refreshed UI & Native Integration"
+            "value" : "Complete Cartographer Workflow"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "全新界面与 macOS 深度适配"
+            "value" : "完整 Cartographer 制图工作流"
           }
         }
       }
@@ -789,13 +789,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Version 1.1.0 · Powered by Cartographer 0.7.0"
+            "value" : "Version 2.0.0-alpha.1 · Native Metal + ZeroKit Architecture"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "版本 1.1.0 · 搭载 Cartographer 0.7.0 引擎"
+            "value" : "版本 2.0.0-alpha.1 · 原生 Metal + ZeroKit 架构预览版"
           }
         }
       }

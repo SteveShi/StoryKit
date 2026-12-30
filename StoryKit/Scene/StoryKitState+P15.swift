@@ -85,6 +85,7 @@ extension StoryKitStore {
             selectedEditLabelIndex = nil
             activePlaceCard = nil
             metalRenderer?.brushRadiusScreenPt = 0
+            metalRenderer?.clearDynamicOverlays()
             pendingReset3DCamera = true
             rebuildAerial3D()
         } else if mode == .holo {
@@ -93,6 +94,7 @@ extension StoryKitStore {
             selectedEditLabelIndex = nil
             activePlaceCard = nil
             metalRenderer?.brushRadiusScreenPt = 0
+            metalRenderer?.clearDynamicOverlays()
             pendingReset3DCamera = true
             rebuildHolo3D()
         } else if mode == .areas {
@@ -129,6 +131,7 @@ extension StoryKitStore {
         if mode == .regions {
             settlementTab = .regions
         } else if mode == .town3d {
+            metalRenderer?.clearDynamicOverlays()
             pendingReset3DCamera = true
             rebuildTown3D()
         }
@@ -137,8 +140,31 @@ extension StoryKitStore {
 
     public func rebuildAerial3D() {
         guard module == .world, let fields = lastWorldFields else { return }
-        aerialRenderer?.upload(fields: fields, summary: worldSummary)
+        threeDTask?.cancel()
+        isBusy = true
+        statusText = localized("正在烘焙 3D 鸟瞰地貌与森林…", "Baking 3D aerial terrain & forests…", "3D 鳥瞰地形・森林を構築中…")
         requestRedraw()
+
+        let sum = worldSummary
+        threeDTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let bundle = try await self.kernel.buildAerialBundle()
+                guard !Task.isCancelled else { return }
+                self.aerialRenderer?.upload(fields: fields, summary: sum, bundle: bundle)
+                self.isBusy = false
+                self.statusText = ""
+                self.errorText = nil
+                self.requestRedraw()
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.aerialRenderer?.upload(fields: fields, summary: sum, bundle: nil)
+                self.isBusy = false
+                self.statusText = ""
+                self.errorText = error.localizedDescription
+                self.requestRedraw()
+            }
+        }
     }
 
     public func rebuildHolo3D() {

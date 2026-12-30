@@ -262,16 +262,16 @@ public final class StoryKitSceneController: ZeroKitSceneController {
     public func reset3DCamera(animated: Bool = true) {
         let shiftMul: Float = isSidebarCollapsed ? 0.0 : 0.155
         if store.module == .world && store.worldCanvasMode == .aerial {
-            let az: Float = 0.56
-            let dist: Float = 178.0
+            let az: Float = 0.54
+            let dist: Float = 145.0
             let s = shiftMul * dist
             orbitCamera.reset(
-                target: SIMD3<Float>(-cos(az) * s, -2.0, sin(az) * s),
+                target: SIMD3<Float>(-cos(az) * s, -1.5, sin(az) * s),
                 azimuth: az,
-                elevation: 0.64,
+                elevation: 0.56,
                 distance: dist,
-                minDist: 16.0,
-                maxDist: 320.0,
+                minDist: 4.5,
+                maxDist: 300.0,
                 panLimit: SIMD2<Float>(78, 60),
                 animated: animated
             )
@@ -307,27 +307,41 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         store.requestRedraw()
     }
 
+    /// Maximum inner cartographic frame rect inside the visible stage, clearing floating chrome and paper rim.
+    public func stageInnerRect(viewportPt: CGSize) -> CGRect {
+        guard viewportPt.width > 120, viewportPt.height > 120 else { return .zero }
+        let fit = min(1.0, max(0.35, (viewportPt.width - 200.0) / 600.0))
+        let rimPt = (store.metalRenderer?.baseChromeRimPt ?? 30.0) * fit
+        let sidebarW: CGFloat = isSidebarCollapsed ? 0.0 : CGFloat(sidebarWidthSpring.value)
+        let rightDrawerW: CGFloat = max(CGFloat(libraryWidthSpring.value), CGFloat(pluginsWidthSpring.value))
+        let left = (sidebarW > 1 ? sidebarW + 18.0 : 18.0) + rimPt
+        let right = (rightDrawerW > 1 ? rightDrawerW + 18.0 : 18.0) + rimPt
+        let topClear: CGFloat = (store.module == .world || store.module == .settlement) ? 106.0 : 64.0
+        let bottomClear: CGFloat = (store.module == .grow || store.module == .settlement) ? 80.0 : 18.0
+        let top = topClear + rimPt
+        let bottom = bottomClear + rimPt
+        let w = max(140.0, viewportPt.width - left - right)
+        let h = max(120.0, viewportPt.height - top - bottom)
+        return CGRect(x: left, y: top, width: w, height: h)
+    }
+
     public func fitMapToViewport(viewportPt: CGSize, animated: Bool) {
         guard viewportPt.width > 100, viewportPt.height > 100 else { return }
-        let sheetW = store.metalRenderer?.sheetWidthPt ?? 1160
-        let sheetH = store.metalRenderer?.sheetHeightPt ?? 776
-        guard sheetW > 1, sheetH > 1 else { return }
+        let renderer = store.metalRenderer
+        let mw = renderer?.mapWidthPt ?? 1024
+        let mh = renderer?.mapHeightPt ?? 640
+        let margin = renderer?.sheetMarginPt ?? 68
+        guard mw > 1, mh > 1 else { return }
 
-        let leftClearance = isSidebarCollapsed ? 24.0 : 346.0
-        let rightClearance = (store.isLibraryOpen || store.isPluginsOpen) ? 296.0 : 24.0
-        let topClearance: CGFloat = (store.module == .world || store.module == .settlement) ? 108.0 : 72.0
-        let bottomClearance: CGFloat = (store.module == .grow || store.module == .settlement) ? 80.0 : 24.0
-        let pad: CGFloat = 22.0
-        let availW = max(180, viewportPt.width - leftClearance - rightClearance - pad)
-        let availH = max(180, viewportPt.height - topClearance - bottomClearance - pad)
-        let targetZoom = Float(min(availW / sheetW, availH / sheetH))
+        let inner = stageInnerRect(viewportPt: viewportPt)
+        let targetZoom = Float(min(inner.width / mw, inner.height / mh))
         let clampedZoom = max(camera.minZoom, min(camera.maxZoom, targetZoom))
 
-        let centerScreenX = leftClearance + availW * 0.5
-        let centerScreenY = topClearance + availH * 0.5
+        let mapCenterX = margin + mw * 0.5
+        let mapCenterY = margin + mh * 0.5
         let targetOrigin = CGPoint(
-            x: sheetW * 0.5 - centerScreenX / CGFloat(clampedZoom),
-            y: sheetH * 0.5 - centerScreenY / CGFloat(clampedZoom)
+            x: mapCenterX - inner.midX / CGFloat(clampedZoom),
+            y: mapCenterY - inner.midY / CGFloat(clampedZoom)
         )
         if animated {
             camera.animateTo(originWorldPt: targetOrigin, zoom: clampedZoom)
@@ -420,6 +434,15 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         if store.pendingReset3DCamera {
             store.pendingReset3DCamera = false
             reset3DCamera(animated: false)
+        }
+
+        if !store.isActive3DMode {
+            let innerRect = stageInnerRect(viewportPt: input.viewportPt)
+            store.scheduleDynamic2DRefreshIfNeeded(
+                camera: camera,
+                viewportPt: input.viewportPt,
+                stageInnerRect: innerRect
+            )
         }
 
         // Update live brush ring overlay when any brush tool is active
@@ -572,8 +595,8 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         rx -= 6
 
         let zoomStr = String(format: "%.0f%%", camera.zoom * 100)
-        rx -= 50
-        ButtonAtom.draw(into: ctx, id: "tb.fit", title: zoomStr, variant: .ghost, rectPt: CGRect(x: rx, y: btnY, width: 50, height: btnH), isHovered: input.hoveredID == "tb.fit", isPressed: input.pressedID == "tb.fit", clipPt: barRect, layer: .glassChrome, zOrder: 310)
+        rx -= 64
+        ButtonAtom.draw(into: ctx, id: "tb.fit", title: zoomStr, variant: .ghost, rectPt: CGRect(x: rx, y: btnY, width: 64, height: btnH), isHovered: input.hoveredID == "tb.fit", isPressed: input.pressedID == "tb.fit", clipPt: barRect, layer: .glassChrome, zOrder: 310)
 
         // Memory badge if room permits (high-contrast pill readable on both dark and light skies)
         let memText = String(format: "%.0f MB", store.memoryMB)
@@ -1404,6 +1427,15 @@ public final class StoryKitSceneController: ZeroKitSceneController {
                     hr.hoveredMassID = hovered
                     store.requestRedraw()
                 }
+            }
+            return
+        }
+        let frameBox = activeMapFrameBox(viewportPt: lastViewportPt)
+        if !frameBox.isEmpty && !frameBox.contains(pt) {
+            if store.worldProbe != nil || store.settlementProbe != nil {
+                store.worldProbe = nil
+                store.settlementProbe = nil
+                store.requestRedraw()
             }
             return
         }

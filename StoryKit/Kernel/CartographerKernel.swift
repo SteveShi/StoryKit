@@ -116,14 +116,15 @@ public final class CartographerKernel: @unchecked Sendable {
         opts: AtlasOptsModel,
         scale: Int = 2,
         maxDimensionPx: Int = 2304,
-        skipBaseMapFills: Bool
+        skipBaseMapFills: Bool,
+        viewerMode: Bool = true
     ) async throws -> RasterizedMapPacket {
         let optsData = try JSONEncoder().encode(opts)
         let optsStr = String(data: optsData, encoding: .utf8) ?? "{}"
         return try await runOnQueue {
             try self.ensureBootedLocked(language: "zh")
             let packet: RasterizedMapPacket = try autoreleasepool {
-                let metaStr = try self.callKernelPromiseStringLocked("buildWorldDisplayListBinary", args: [styleId, optsStr, scale])
+                let metaStr = try self.callKernelPromiseStringLocked("buildWorldDisplayListBinary", args: [styleId, optsStr, scale, viewerMode])
                 return try self.rasterizeCurrentBinaryLocked(
                     metaJSON: metaStr,
                     maxDimensionPx: maxDimensionPx,
@@ -377,14 +378,15 @@ public final class CartographerKernel: @unchecked Sendable {
     public func rasterizeSettlementVector(
         styleId: String,
         opts: SettlementOptsModel,
-        maxDimensionPx: Int = 2304
+        maxDimensionPx: Int = 2304,
+        viewerMode: Bool = true
     ) async throws -> RasterizedMapPacket {
         let optsData = try JSONEncoder().encode(opts)
         let optsStr = String(data: optsData, encoding: .utf8) ?? "{}"
         return try await runOnQueue {
             try self.ensureBootedLocked(language: "zh")
             let packet: RasterizedMapPacket = try autoreleasepool {
-                let metaStr = try self.callKernelStringLocked("buildSettlementDisplayListBinary", args: [styleId, optsStr])
+                let metaStr = try self.callKernelStringLocked("buildSettlementDisplayListBinary", args: [styleId, optsStr, viewerMode])
                 return try self.rasterizeCurrentBinaryLocked(
                     metaJSON: metaStr,
                     maxDimensionPx: maxDimensionPx,
@@ -494,11 +496,15 @@ public final class CartographerKernel: @unchecked Sendable {
         }
     }
 
-    public func rasterizeGrowVector(styleId: String, maxDimensionPx: Int = 2304) async throws -> RasterizedMapPacket {
+    public func rasterizeGrowVector(
+        styleId: String,
+        maxDimensionPx: Int = 2304,
+        viewerMode: Bool = true
+    ) async throws -> RasterizedMapPacket {
         try await runOnQueue {
             try self.ensureBootedLocked(language: "zh")
             let packet: RasterizedMapPacket = try autoreleasepool {
-                let metaStr = try self.callKernelStringLocked("buildGrowDisplayListBinary", args: [styleId])
+                let metaStr = try self.callKernelStringLocked("buildGrowDisplayListBinary", args: [styleId, viewerMode])
                 return try self.rasterizeCurrentBinaryLocked(
                     metaJSON: metaStr,
                     maxDimensionPx: maxDimensionPx,
@@ -507,6 +513,68 @@ public final class CartographerKernel: @unchecked Sendable {
             }
             self.reclaimMemoryLocked()
             return packet
+        }
+    }
+
+    // MARK: - Dynamic 2D Viewport LOD, Labels & Chrome
+
+    private var viewportRenderTick: Int = 0
+
+    public func renderViewportDetail(
+        module: String,
+        boxW: Double,
+        boxH: Double,
+        dpr: Double,
+        ox: Double,
+        oy: Double,
+        k: Double,
+        skipBaseFills: Bool
+    ) async throws -> ViewportOverlayPacket {
+        try await runOnQueue {
+            try self.ensureBootedLocked(language: "zh")
+            let packet: ViewportOverlayPacket = try autoreleasepool {
+                let metaStr = try self.callKernelStringLocked(
+                    "renderViewportDetailBinary",
+                    args: [module, boxW, boxH, dpr, ox, oy, k, skipBaseFills]
+                )
+                return try self.rasterizeCurrentViewportBinaryLocked(metaJSON: metaStr)
+            }
+            self.reclaimMemoryLocked()
+            return packet
+        }
+    }
+
+    public func renderViewportLabelsAndChrome(
+        module: String,
+        styleId: String,
+        optsJSON: String,
+        viewW: Double,
+        viewH: Double,
+        dpr: Double,
+        ox: Double,
+        oy: Double,
+        k: Double,
+        boxX: Double,
+        boxY: Double,
+        boxW: Double,
+        boxH: Double,
+        ornaments: Bool
+    ) async throws -> ViewportDualOverlayPacket {
+        try await runOnQueue {
+            try self.ensureBootedLocked(language: "zh")
+            return try autoreleasepool {
+                let metaStr = try self.callKernelStringLocked(
+                    "renderViewportLabelsAndChromeBinary",
+                    args: [module, styleId, optsJSON, viewW, viewH, dpr, ox, oy, k, boxX, boxY, boxW, boxH, ornaments]
+                )
+                return try self.rasterizeCurrentDualViewportBinaryLocked(metaJSON: metaStr)
+            }
+        }
+    }
+
+    public func reclaimIdleMemory() async {
+        try? await runOnQueue {
+            self.reclaimMemoryLocked()
         }
     }
 
@@ -690,6 +758,97 @@ public final class CartographerKernel: @unchecked Sendable {
             throw CartographerKernelError.invalidPayload("Failed rasterizing binary DisplayList")
         }
         return RasterizedMapPacket(meta: meta, raster: raster)
+    }
+
+    private func rasterizeCurrentViewportBinaryLocked(metaJSON: String) throws -> ViewportOverlayPacket {
+        guard let ctx = context,
+              let metaData = metaJSON.data(using: .utf8) else {
+            throw CartographerKernelError.invalidPayload("Viewport overlay metadata invalid")
+        }
+        let meta = try JSONDecoder().decode(ViewportOverlayMeta.self, from: metaData)
+        defer {
+            ctx.objectForKeyedSubscript("StoryKitKernel")?.invokeMethod("releaseTransientBuffers", withArguments: [])
+        }
+
+        guard let opsVal = ctx.objectForKeyedSubscript("__storykitBinaryOps"), !opsVal.isUndefined, !opsVal.isNull else {
+            throw CartographerKernelError.invalidPayload("Missing __storykitBinaryOps for viewport overlay")
+        }
+        var err: JSValueRef?
+        let byteLen = JSObjectGetTypedArrayByteLength(ctx.jsGlobalContextRef, opsVal.jsValueRef, &err)
+        let ptr = JSObjectGetTypedArrayBytesPtr(ctx.jsGlobalContextRef, opsVal.jsValueRef, &err)
+        guard err == nil else {
+            throw CartographerKernelError.invalidPayload("Failed reading viewport binary ops pointer")
+        }
+
+        var strings: [String] = []
+        if let strArrVal = ctx.objectForKeyedSubscript("__storykitBinaryStrings"),
+           let rawArr = strArrVal.toArray() as? [String] {
+            strings = rawArr
+        }
+
+        let opsBuf: UnsafeRawBufferPointer = (ptr != nil && byteLen > 0)
+            ? UnsafeRawBufferPointer(start: ptr, count: byteLen)
+            : UnsafeRawBufferPointer(start: nil, count: 0)
+        guard let raster = VectorDisplayListRasterizer.rasterizeViewportBinary(
+            widthPx: meta.widthPx,
+            heightPx: meta.heightPx,
+            opsBuffer: opsBuf,
+            strings: strings
+        ) else {
+            throw CartographerKernelError.invalidPayload("Failed rasterizing viewport overlay")
+        }
+        return ViewportOverlayPacket(meta: meta, raster: raster)
+    }
+
+    private func rasterizeCurrentDualViewportBinaryLocked(metaJSON: String) throws -> ViewportDualOverlayPacket {
+        guard let ctx = context,
+              let metaData = metaJSON.data(using: .utf8) else {
+            throw CartographerKernelError.invalidPayload("Dual viewport overlay metadata invalid")
+        }
+        let meta = try JSONDecoder().decode(ViewportDualOverlayMeta.self, from: metaData)
+        defer {
+            ctx.objectForKeyedSubscript("StoryKitKernel")?.invokeMethod("releaseTransientBuffers", withArguments: [])
+        }
+
+        func rasterStream(opsKey: String, stringsKey: String, w: Int, h: Int) throws -> VectorDisplayListRasterizer.RasterResult {
+            var opsBuf = UnsafeRawBufferPointer(start: nil, count: 0)
+            if let opsVal = ctx.objectForKeyedSubscript(opsKey), !opsVal.isUndefined, !opsVal.isNull {
+                var err: JSValueRef?
+                let byteLen = JSObjectGetTypedArrayByteLength(ctx.jsGlobalContextRef, opsVal.jsValueRef, &err)
+                let ptr = JSObjectGetTypedArrayBytesPtr(ctx.jsGlobalContextRef, opsVal.jsValueRef, &err)
+                if err == nil, let ptr, byteLen > 0 {
+                    opsBuf = UnsafeRawBufferPointer(start: ptr, count: byteLen)
+                }
+            }
+            var strings: [String] = []
+            if let strArrVal = ctx.objectForKeyedSubscript(stringsKey),
+               let rawArr = strArrVal.toArray() as? [String] {
+                strings = rawArr
+            }
+            guard let raster = VectorDisplayListRasterizer.rasterizeViewportBinary(
+                widthPx: w,
+                heightPx: h,
+                opsBuffer: opsBuf,
+                strings: strings
+            ) else {
+                throw CartographerKernelError.invalidPayload("Failed rasterizing stream \(opsKey)")
+            }
+            return raster
+        }
+
+        let labelsRaster = try rasterStream(
+            opsKey: "__storykitLabelsOps",
+            stringsKey: "__storykitLabelsStrings",
+            w: meta.labelsWidthPx,
+            h: meta.labelsHeightPx
+        )
+        let chromeRaster = try rasterStream(
+            opsKey: "__storykitChromeOps",
+            stringsKey: "__storykitChromeStrings",
+            w: meta.chromeWidthPx,
+            h: meta.chromeHeightPx
+        )
+        return ViewportDualOverlayPacket(meta: meta, labelsRaster: labelsRaster, chromeRaster: chromeRaster)
     }
 
     // MARK: - JSC Internals & Native Bridges
@@ -898,7 +1057,40 @@ public final class CartographerKernel: @unchecked Sendable {
         return try JSONDecoder().decode(KernelCatalog.self, from: data)
     }
 
-    // MARK: - P2 3D Geometry Builders (Holo + Town3D)
+    // MARK: - P2/P3 3D Geometry & Aerial Texture Builders
+
+    public func buildAerialBundle() async throws -> AerialBundleData {
+        try await runOnQueue {
+            try self.ensureBootedLocked(language: "zh")
+            let bundle: AerialBundleData = try autoreleasepool {
+                let jsonStr = try self.callKernelStringLocked("buildAerialBundleJSON", args: [])
+                let meta = try self.decodeJSON(AerialBundleMeta.self, from: jsonStr)
+                guard let ctx = self.context,
+                      let obj = ctx.objectForKeyedSubscript("__storykitAerial"),
+                      !obj.isUndefined, !obj.isNull else {
+                    throw CartographerKernelError.invalidPayload("Missing __storykitAerial buffers")
+                }
+                defer {
+                    ctx.objectForKeyedSubscript("StoryKitKernel")?.invokeMethod("releaseTransientBuffers", withArguments: [])
+                }
+                let relief = try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "relief")
+                let colorRGBA = try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "color")
+                let maskRGBA = try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "mask")
+                let mask2RGBA = try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "mask2")
+                let roadRiverRGBA = try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "roadRiver")
+                return AerialBundleData(
+                    meta: meta,
+                    relief: relief,
+                    colorRGBA: colorRGBA,
+                    maskRGBA: maskRGBA,
+                    mask2RGBA: mask2RGBA,
+                    roadRiverRGBA: roadRiverRGBA
+                )
+            }
+            self.reclaimMemoryLocked()
+            return bundle
+        }
+    }
 
     public func buildHoloFields() async throws -> HoloFieldBuffers {
         try await runOnQueue {

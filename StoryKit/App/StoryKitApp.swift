@@ -11,9 +11,10 @@ struct StoryKitApp: App {
 
     init() {
         // Universal headless inspection:
-        // StoryKit --agent-inspect [--mode world|earth|settlement|grow] --screenshot /tmp/out.png
+        // StoryKit --agent-inspect [--mode world|earth|settlement|grow] [--zoom 4.0] --screenshot /tmp/out.png
         if ZeroKitAgentInspect.shouldRun() {
             let modeArg = ZeroKitAgentInspect.argumentValue("--mode", in: CommandLine.arguments) ?? "world"
+            let zoomArg = ZeroKitAgentInspect.argumentValue("--zoom", in: CommandLine.arguments).flatMap(Double.init) ?? 1.0
             let inspectStore = StoryKitStore()
             let inspectScene = StoryKitSceneController(store: inspectStore)
             _ = ZeroKitAgentInspect.runIfRequested(
@@ -24,7 +25,14 @@ struct StoryKitApp: App {
                 configure: { canvas, _, _ in
                     inspectStore.isLightMode = canvas.isLightMode
                     inspectStore.attachMetal(device: canvas.compositor.device, canvas: canvas, autoBoot: false)
-                    inspectStore.runHeadlessBootstrapSync(modeArg: modeArg)
+                    let backing = Double(canvas.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
+                    inspectStore.runHeadlessBootstrapSync(
+                        modeArg: modeArg,
+                        zoomMul: zoomArg,
+                        viewportPt: canvas.bounds.size,
+                        scale: backing,
+                        sceneController: inspectScene
+                    )
                     canvas.renderHooks = CompositorRenderHooks(
                         preGlass: { pass in
                             let vpPt = CGSize(

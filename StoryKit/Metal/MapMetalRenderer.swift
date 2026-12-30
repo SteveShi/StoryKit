@@ -30,12 +30,28 @@ public final class MapMetalRenderer {
     // Output textures
     public private(set) var terrainTexture: MTLTexture?
     public private(set) var vectorTexture: MTLTexture?
+    public private(set) var detailOverlayTexture: MTLTexture?
+    public private(set) var labelsOverlayTexture: MTLTexture?
+    public private(set) var chromeOverlayTexture: MTLTexture?
     private var fallbackTransparentTex: MTLTexture
 
     // Map geometry in logical map coordinates
     public private(set) var sheetWidthPt: CGFloat = 1160
     public private(set) var sheetHeightPt: CGFloat = 776
+    public private(set) var sheetMarginPt: CGFloat = 68
+    public private(set) var mapWidthPt: CGFloat = 1024
+    public private(set) var mapHeightPt: CGFloat = 640
     public private(set) var mapMarginNorm: SIMD4<Float> = SIMD4<Float>(0, 0, 1, 1)
+    public private(set) var baseRasterScale: Double = 1.0
+    public private(set) var baseChromeRimPt: CGFloat = 54.0
+
+    // Dynamic viewport LOD & chrome state
+    public private(set) var vectorEpoch: UInt64 = 0
+    public private(set) var detailWorldRect: SIMD4<Float> = .zero
+    public private(set) var detailBakedZoom: Float = 0
+    public private(set) var labelsWorldRect: SIMD4<Float> = .zero
+    public private(set) var chromeBakedRimPt: Float = 54.0
+    public private(set) var activeFrameBoxPt: CGRect = .zero
 
     public var isTerrainDirty: Bool = false
     public var useHybridMetalTerrain: Bool = true
@@ -83,16 +99,24 @@ public final class MapMetalRenderer {
         var viewportPt: SIMD2<Float>
         var camOriginPt: SIMD2<Float>
         var sheetSizePt: SIMD2<Float>
+        var brushCenterPt: SIMD2<Float>
         var camZoom: Float
         var isLightMode: Float
         var hasTerrainTex: Float
         var hasVectorTex: Float
         var useHybrid: Float
         var brushRadiusPt: Float
-        var brushCenterPt: SIMD2<Float>
-        var _pad0: SIMD2<Float> = .zero
+        var hasDetailTex: Float
+        var hasLabelsTex: Float
+        var hasChromeTex: Float
+        var useDynamicFrame: Float
+        var chromeRimPt: Float
+        var _pad0: Float = 0
         var mapSubRectNorm: SIMD4<Float>
         var paperRGB: SIMD4<Float>
+        var frameBoxPt: SIMD4<Float>
+        var detailWorldRect: SIMD4<Float>
+        var labelsWorldRect: SIMD4<Float>
     }
 
     public init(device: MTLDevice) throws {
@@ -141,7 +165,7 @@ public final class MapMetalRenderer {
         tempDeltaBuf = nil
         rainDeltaBuf = nil
 
-        let scale = (max(fieldW, fieldH) <= 1024) ? 2 : 1
+        let scale = (max(fieldW, fieldH) <= 512) ? 4 : ((max(fieldW, fieldH) <= 768) ? 3 : ((max(fieldW, fieldH) <= 1024) ? 2 : 1))
         let texW = max(1, fieldW * scale)
         let texH = max(1, fieldH * scale)
         if terrainTexture == nil || terrainTexture?.width != texW || terrainTexture?.height != texH {
@@ -224,10 +248,40 @@ public final class MapMetalRenderer {
         isTerrainDirty = true
     }
 
+    /// Reuses an existing `MTLTexture` in-place when dimensions match, eliminating per-pan/zoom allocation churn.
+    private func uploadReusableTexture(existing: inout MTLTexture?, from raster: VectorDisplayListRasterizer.RasterResult) {
+        if let tex = existing, tex.width == raster.width, tex.height == raster.height {
+            raster.bgraPixels.withUnsafeBytes { buf in
+                guard let base = buf.baseAddress else { return }
+                tex.replace(
+                    region: MTLRegionMake2D(0, 0, raster.width, raster.height),
+                    mipmapLevel: 0,
+                    withBytes: base,
+                    bytesPerRow: raster.bytesPerRow
+                )
+            }
+        } else {
+            existing = VectorDisplayListRasterizer.makeTexture(device: device, from: raster)
+        }
+    }
+
     public func uploadVectorOverlay(packet: RasterizedMapPacket) {
-        vectorTexture = VectorDisplayListRasterizer.makeTexture(device: device, from: packet.raster)
+        uploadReusableTexture(existing: &vectorTexture, from: packet.raster)
+        vectorEpoch &+= 1
+        detailOverlayTexture = nil
+        detailWorldRect = .zero
+        detailBakedZoom = 0
+        labelsOverlayTexture = nil
+        labelsWorldRect = .zero
+        chromeOverlayTexture = nil
         sheetWidthPt = CGFloat(packet.meta.width)
         sheetHeightPt = CGFloat(packet.meta.height)
+        sheetMarginPt = CGFloat(packet.meta.M)
+        mapWidthPt = CGFloat(packet.meta.MW)
+        mapHeightPt = CGFloat(packet.meta.MH)
+        baseRasterScale = Double(packet.raster.width) / max(1.0, packet.meta.width)
+        baseChromeRimPt = CGFloat(packet.meta.chromeRimPt ?? 30.0)
+        chromeBakedRimPt = Float(baseChromeRimPt)
         paperColorRGB = packet.meta.paperRGB
         let w = max(1.0, Float(packet.meta.width))
         let h = max(1.0, Float(packet.meta.height))
@@ -237,6 +291,78 @@ public final class MapMetalRenderer {
             Float(packet.meta.MW) / w,
             Float(packet.meta.MH) / h
         )
+    }
+
+    public func uploadDetailOverlay(
+        packet: ViewportOverlayPacket,
+        worldRect: CGRect,
+        zoom: Float
+    ) {
+        uploadReusableTexture(existing: &detailOverlayTexture, from: packet.raster)
+        detailWorldRect = SIMD4<Float>(
+            Float(worldRect.origin.x),
+            Float(worldRect.origin.y),
+            Float(max(0.001, worldRect.size.width)),
+            Float(max(0.001, worldRect.size.height))
+        )
+        detailBakedZoom = zoom
+    }
+
+    public func clearDetailOverlay() {
+        detailOverlayTexture = nil
+        detailWorldRect = .zero
+        detailBakedZoom = 0
+    }
+
+    public func uploadChromeLabelsOverlay(
+        packet: ViewportDualOverlayPacket,
+        cameraOriginWorldPt: CGPoint,
+        cameraZoom: Float
+    ) {
+        uploadReusableTexture(existing: &labelsOverlayTexture, from: packet.labelsRaster)
+        uploadReusableTexture(existing: &chromeOverlayTexture, from: packet.chromeRaster)
+        chromeBakedRimPt = Float(packet.meta.rimPt)
+        let z = CGFloat(max(0.05, cameraZoom))
+        let lr = packet.meta.labelsRectPt
+        if lr.count == 4 {
+            labelsWorldRect = SIMD4<Float>(
+                Float(cameraOriginWorldPt.x + CGFloat(lr[0]) / z),
+                Float(cameraOriginWorldPt.y + CGFloat(lr[1]) / z),
+                Float(max(0.001, CGFloat(lr[2]) / z)),
+                Float(max(0.001, CGFloat(lr[3]) / z))
+            )
+        }
+    }
+
+    public func clearDynamicOverlays() {
+        detailOverlayTexture = nil
+        detailWorldRect = .zero
+        detailBakedZoom = 0
+        labelsOverlayTexture = nil
+        labelsWorldRect = .zero
+        chromeOverlayTexture = nil
+    }
+
+    /// Computes Cartographer's `AtlasViewer.frameBox()`: intersection of the available stage inner rect
+    /// and the map's screen rect `[M, M, MW, MH]`, so the frame hugs the map when zoomed out and fills
+    /// the stage when zoomed in.
+    public func computeFrameBox(camera: CanvasCamera, stageInnerRect: CGRect) -> CGRect {
+        guard stageInnerRect.width > 40, stageInnerRect.height > 40, mapWidthPt > 1, mapHeightPt > 1 else {
+            return stageInnerRect
+        }
+        let z = CGFloat(max(0.05, camera.zoom))
+        let mx0 = (sheetMarginPt - camera.originWorldPt.x) * z
+        let my0 = (sheetMarginPt - camera.originWorldPt.y) * z
+        let mx1 = (sheetMarginPt + mapWidthPt - camera.originWorldPt.x) * z
+        let my1 = (sheetMarginPt + mapHeightPt - camera.originWorldPt.y) * z
+        let x0 = max(stageInnerRect.minX, mx0)
+        let y0 = max(stageInnerRect.minY, my0)
+        let x1 = min(stageInnerRect.maxX, mx1)
+        let y1 = min(stageInnerRect.maxY, my1)
+        if x1 - x0 < 120 || y1 - y0 < 120 {
+            return stageInnerRect
+        }
+        return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
     }
 
     public func clearTerrainForNonWorld() {
@@ -308,6 +434,7 @@ public final class MapMetalRenderer {
         pass: CompositorPassContext,
         camera: CanvasCamera,
         viewportPt: CGSize,
+        stageInnerRect: CGRect,
         isLightMode: Bool
     ) -> Int {
         if isTerrainDirty,
@@ -358,26 +485,50 @@ public final class MapMetalRenderer {
             isTerrainDirty = false
         }
 
+        let dynamicActive = (editorThematicMode == 0 && !hideVectorOverlay && chromeOverlayTexture != nil && stageInnerRect.width > 80 && stageInnerRect.height > 80)
+        let frameBox = dynamicActive ? computeFrameBox(camera: camera, stageInnerRect: stageInnerRect) : .zero
+        activeFrameBoxPt = frameBox
+
+        let detailValid: Bool = {
+            guard detailOverlayTexture != nil, !hideVectorOverlay, detailBakedZoom > 0.01 else { return false }
+            let ratio = camera.zoom / detailBakedZoom
+            return ratio > 0.35 && ratio < 3.0
+        }()
+
         let vpUniforms = ViewportUniforms(
             viewportPt: SIMD2<Float>(Float(viewportPt.width), Float(viewportPt.height)),
             camOriginPt: SIMD2<Float>(Float(camera.originWorldPt.x), Float(camera.originWorldPt.y)),
             sheetSizePt: SIMD2<Float>(Float(sheetWidthPt), Float(sheetHeightPt)),
+            brushCenterPt: brushRingScreenPt,
             camZoom: camera.zoom,
             isLightMode: isLightMode ? 1.0 : 0.0,
             hasTerrainTex: (terrainTexture != nil) ? 1.0 : 0.0,
             hasVectorTex: (vectorTexture != nil && !hideVectorOverlay) ? 1.0 : 0.0,
             useHybrid: ((useHybridMetalTerrain || editorThematicMode > 0) && terrainTexture != nil) ? 1.0 : 0.0,
             brushRadiusPt: brushRadiusScreenPt,
-            brushCenterPt: brushRingScreenPt,
+            hasDetailTex: detailValid ? 1.0 : 0.0,
+            hasLabelsTex: (dynamicActive && labelsOverlayTexture != nil && labelsWorldRect.z > 0.001) ? 1.0 : 0.0,
+            hasChromeTex: dynamicActive ? 1.0 : 0.0,
+            useDynamicFrame: dynamicActive ? 1.0 : 0.0,
+            chromeRimPt: chromeBakedRimPt,
             mapSubRectNorm: mapMarginNorm,
-            paperRGB: SIMD4<Float>(paperColorRGB.x, paperColorRGB.y, paperColorRGB.z, 1.0)
+            paperRGB: SIMD4<Float>(paperColorRGB.x, paperColorRGB.y, paperColorRGB.z, 1.0),
+            frameBoxPt: SIMD4<Float>(Float(frameBox.minX), Float(frameBox.minY), Float(frameBox.width), Float(frameBox.height)),
+            detailWorldRect: detailWorldRect,
+            labelsWorldRect: labelsWorldRect
         )
 
         return viewportEffect.encode(
             into: pass,
             rectPt: nil,
             uniforms: vpUniforms,
-            textures: [terrainTexture ?? fallbackTransparentTex, vectorTexture ?? fallbackTransparentTex]
+            textures: [
+                terrainTexture ?? fallbackTransparentTex,
+                vectorTexture ?? fallbackTransparentTex,
+                detailOverlayTexture ?? fallbackTransparentTex,
+                labelsOverlayTexture ?? fallbackTransparentTex,
+                chromeOverlayTexture ?? fallbackTransparentTex,
+            ]
         )
     }
 
@@ -496,6 +647,31 @@ public final class MapMetalRenderer {
         }
     }
 
+    inline float3 sampleSmoothBiomeColor(device const uchar* biome, float fx, float fy, uint W, uint H, float elev) {
+        float cx = clamp(fx, 0.0, float(W - 1));
+        float cy = clamp(fy, 0.0, float(H - 1));
+        uint x0 = min(uint(floor(cx)), W - 1);
+        uint y0 = min(uint(floor(cy)), H - 1);
+        uint x1 = min(x0 + 1, W - 1);
+        uint y1 = min(y0 + 1, H - 1);
+        float tx = cx - float(x0);
+        float ty = cy - float(y0);
+        uint b00 = uint(biome[y0 * W + x0]);
+        uint b10 = uint(biome[y0 * W + x1]);
+        uint b01 = uint(biome[y1 * W + x0]);
+        uint b11 = uint(biome[y1 * W + x1]);
+        float w00 = (b00 > 1) ? (1.0 - tx) * (1.0 - ty) : 0.0;
+        float w10 = (b10 > 1) ? tx * (1.0 - ty) : 0.0;
+        float w01 = (b01 > 1) ? (1.0 - tx) * ty : 0.0;
+        float w11 = (b11 > 1) ? tx * ty : 0.0;
+        float wSum = w00 + w10 + w01 + w11;
+        if (wSum < 0.001) return physicalBiomeColor(7, elev);
+        return (physicalBiomeColor(b00, elev) * w00 +
+                physicalBiomeColor(b10, elev) * w10 +
+                physicalBiomeColor(b01, elev) * w01 +
+                physicalBiomeColor(b11, elev) * w11) / wSum;
+    }
+
     inline float3 realmColor(int r) {
         constexpr float3 kPal[8] = {
             float3(0.83, 0.56, 0.52), float3(0.56, 0.73, 0.82),
@@ -590,7 +766,7 @@ public final class MapMetalRenderer {
         uint b = uint(biome[idx]);
         float wVal = water[idx];
         bool isLake = (u.hasEditDelta == 0) && ((b == 1) || (isfinite(wVal) && wVal > 0.0001 && e > 0.0));
-        bool isOcean = (e <= 0.0) || (u.hasEditDelta == 0 && b == 0);
+        bool isOcean = (e <= 0.0);
 
         float dx = (eR - eL) * 10.5;
         float dy = (eD - eU) * 10.5;
@@ -701,8 +877,7 @@ public final class MapMetalRenderer {
                 col = mix(col, col * 0.93, ripple * 0.45 * exp(cd * 0.11));
             }
         } else {
-            uint effBiome = (b == 0) ? 7 : b;
-            float3 baseLand = physicalBiomeColor(effBiome, e);
+            float3 baseLand = sampleSmoothBiomeColor(biome, fx, fy, u.gridW, u.gridH, e);
             if (u.styleIndex == 1) {
                 baseLand = mix(float3(0.91, 0.85, 0.73), float3(0.78, 0.69, 0.55), clamp(e / 3.2, 0.0, 1.0));
             } else if (u.styleIndex == 2) {
@@ -768,16 +943,24 @@ public final class MapMetalRenderer {
         float2 viewportPt;
         float2 camOriginPt;
         float2 sheetSizePt;
+        float2 brushCenterPt;
         float camZoom;
         float isLightMode;
         float hasTerrainTex;
         float hasVectorTex;
         float useHybrid;
         float brushRadiusPt;
-        float2 brushCenterPt;
-        float2 _pad0;
+        float hasDetailTex;
+        float hasLabelsTex;
+        float hasChromeTex;
+        float useDynamicFrame;
+        float chromeRimPt;
+        float _pad0;
         float4 mapSubRectNorm;
         float4 paperRGB;
+        float4 frameBoxPt;
+        float4 detailWorldRect;
+        float4 labelsWorldRect;
     };
 
     inline float sdRoundedBox(float2 p, float2 b, float r) {
@@ -789,7 +972,10 @@ public final class MapMetalRenderer {
         ZeroKitEffectVertexOut in [[stage_in]],
         constant ViewportUniforms& u [[buffer(0)]],
         texture2d<float> terrainTex [[texture(0)]],
-        texture2d<float> vectorTex  [[texture(1)]]
+        texture2d<float> vectorTex  [[texture(1)]],
+        texture2d<float> detailTex  [[texture(2)]],
+        texture2d<float> labelsTex  [[texture(3)]],
+        texture2d<float> chromeTex  [[texture(4)]]
     ) {
         constexpr sampler linearSamp(filter::linear, mag_filter::linear, min_filter::linear, address::clamp_to_edge);
 
@@ -808,25 +994,82 @@ public final class MapMetalRenderer {
         float2 worldPt = u.camOriginPt + screenPt / zoom;
         float2 sheetUV = worldPt / max(float2(1.0), u.sheetSizePt);
 
-        float2 halfSize = u.sheetSizePt * 0.5;
-        float2 relSheet = worldPt - halfSize;
-        float shadowDist = sdRoundedBox(relSheet - float2(0.0, 10.0 / zoom), halfSize, 4.0 / zoom);
-        float shadowAlpha = exp(-max(0.0, shadowDist) * zoom * 0.042) * (u.isLightMode > 0.5 ? 0.22 : 0.52);
-        col *= (1.0 - shadowAlpha);
+        if (u.useDynamicFrame > 0.5) {
+            float rim = max(0.0, u.chromeRimPt);
+            float2 outerOrigin = u.frameBoxPt.xy - float2(rim);
+            float2 outerSize = u.frameBoxPt.zw + float2(rim * 2.0);
+            float2 outerHalf = outerSize * 0.5;
+            float2 relOuter = screenPt - (outerOrigin + outerHalf);
+            float shadowDist = sdRoundedBox(relOuter - float2(0.0, 10.0), outerHalf, 4.0);
+            float shadowAlpha = exp(-max(0.0, shadowDist) * 0.042) * (u.isLightMode > 0.5 ? 0.22 : 0.52);
+            col *= (1.0 - shadowAlpha);
 
-        if (sheetUV.x >= 0.0 && sheetUV.x <= 1.0 && sheetUV.y >= 0.0 && sheetUV.y <= 1.0) {
-            float3 sheetCol = u.paperRGB.rgb;
-            if (u.useHybrid > 0.5 && u.hasTerrainTex > 0.5) {
+            bool inFrame = (screenPt.x >= u.frameBoxPt.x && screenPt.x <= u.frameBoxPt.x + u.frameBoxPt.z &&
+                            screenPt.y >= u.frameBoxPt.y && screenPt.y <= u.frameBoxPt.y + u.frameBoxPt.w);
+            if (inFrame) {
+                float3 sheetCol = u.paperRGB.rgb;
                 float2 mapUV = (sheetUV - u.mapSubRectNorm.xy) / max(float2(0.0001), u.mapSubRectNorm.zw);
-                if (mapUV.x >= 0.0 && mapUV.x <= 1.0 && mapUV.y >= 0.0 && mapUV.y <= 1.0) {
-                    sheetCol = terrainTex.sample(linearSamp, mapUV).rgb;
+                bool inMap = (mapUV.x >= 0.0 && mapUV.x <= 1.0 && mapUV.y >= 0.0 && mapUV.y <= 1.0);
+                if (inMap) {
+                    if (u.useHybrid > 0.5 && u.hasTerrainTex > 0.5) {
+                        sheetCol = terrainTex.sample(linearSamp, mapUV).rgb;
+                    }
+                    bool usedDetail = false;
+                    if (u.hasDetailTex > 0.5) {
+                        float2 detailUV = (worldPt - u.detailWorldRect.xy) / max(float2(0.0001), u.detailWorldRect.zw);
+                        if (detailUV.x >= 0.0 && detailUV.x <= 1.0 && detailUV.y >= 0.0 && detailUV.y <= 1.0) {
+                            float4 dSample = detailTex.sample(linearSamp, detailUV);
+                            sheetCol = dSample.rgb + sheetCol * (1.0 - dSample.a);
+                            usedDetail = true;
+                        }
+                    }
+                    if (!usedDetail && u.hasVectorTex > 0.5) {
+                        float4 vSample = vectorTex.sample(linearSamp, sheetUV);
+                        sheetCol = vSample.rgb + sheetCol * (1.0 - vSample.a);
+                    }
+                    // World-locked 120Hz label reprojection: labels move/scale pixel-locked to coastlines on every frame!
+                    if (u.hasLabelsTex > 0.5) {
+                        float2 labelUV = (worldPt - u.labelsWorldRect.xy) / max(float2(0.0001), u.labelsWorldRect.zw);
+                        if (labelUV.x >= 0.0 && labelUV.x <= 1.0 && labelUV.y >= 0.0 && labelUV.y <= 1.0) {
+                            float4 lSample = labelsTex.sample(linearSamp, labelUV);
+                            sheetCol = lSample.rgb + sheetCol * (1.0 - lSample.a);
+                        }
+                    }
+                }
+                col = sheetCol;
+            }
+
+            if (u.hasChromeTex > 0.5) {
+                float cPad = max(0.0, u.chromeRimPt) + 2.0;
+                float2 cOrigin = u.frameBoxPt.xy - float2(cPad);
+                float2 cSize = max(float2(1.0), u.frameBoxPt.zw + float2(cPad * 2.0));
+                float2 cUV = (screenPt - cOrigin) / cSize;
+                if (cUV.x >= 0.0 && cUV.x <= 1.0 && cUV.y >= 0.0 && cUV.y <= 1.0) {
+                    float4 cl = chromeTex.sample(linearSamp, cUV);
+                    col = cl.rgb + col * (1.0 - cl.a);
                 }
             }
-            if (u.hasVectorTex > 0.5) {
-                float4 vSample = vectorTex.sample(linearSamp, sheetUV);
-                sheetCol = vSample.rgb + sheetCol * (1.0 - vSample.a);
+        } else {
+            float2 halfSize = u.sheetSizePt * 0.5;
+            float2 relSheet = worldPt - halfSize;
+            float shadowDist = sdRoundedBox(relSheet - float2(0.0, 10.0 / zoom), halfSize, 4.0 / zoom);
+            float shadowAlpha = exp(-max(0.0, shadowDist) * zoom * 0.042) * (u.isLightMode > 0.5 ? 0.22 : 0.52);
+            col *= (1.0 - shadowAlpha);
+
+            if (sheetUV.x >= 0.0 && sheetUV.x <= 1.0 && sheetUV.y >= 0.0 && sheetUV.y <= 1.0) {
+                float3 sheetCol = u.paperRGB.rgb;
+                if (u.useHybrid > 0.5 && u.hasTerrainTex > 0.5) {
+                    float2 mapUV = (sheetUV - u.mapSubRectNorm.xy) / max(float2(0.0001), u.mapSubRectNorm.zw);
+                    if (mapUV.x >= 0.0 && mapUV.x <= 1.0 && mapUV.y >= 0.0 && mapUV.y <= 1.0) {
+                        sheetCol = terrainTex.sample(linearSamp, mapUV).rgb;
+                    }
+                }
+                if (u.hasVectorTex > 0.5) {
+                    float4 vSample = vectorTex.sample(linearSamp, sheetUV);
+                    sheetCol = vSample.rgb + sheetCol * (1.0 - vSample.a);
+                }
+                col = sheetCol;
             }
-            col = sheetCol;
         }
 
         // Crisp Metal brush preview ring when terrain brush is active

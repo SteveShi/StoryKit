@@ -24,6 +24,52 @@ if (typeof g.ImageData === 'undefined') {
   }
 }
 
+if (typeof g.Path2D === 'undefined') {
+  g.Path2D = class Path2D {
+    d: string
+    constructor(arg?: string | { d?: string }) {
+      this.d = typeof arg === 'string' ? arg : (arg?.d ?? '')
+    }
+  }
+}
+
+if (typeof g.DOMMatrix === 'undefined') {
+  g.DOMMatrix = class DOMMatrix {
+    a = 1
+    b = 0
+    c = 0
+    d = 1
+    e = 0
+    f = 0
+    constructor(init?: number[]) {
+      if (Array.isArray(init) && init.length >= 6) {
+        this.a = init[0]
+        this.b = init[1]
+        this.c = init[2]
+        this.d = init[3]
+        this.e = init[4]
+        this.f = init[5]
+      }
+    }
+    inverse() {
+      const det = this.a * this.d - this.b * this.c
+      if (!Number.isFinite(det) || Math.abs(det) < 1e-12) return new g.DOMMatrix()
+      const inv = 1 / det
+      return new g.DOMMatrix([
+        this.d * inv,
+        -this.b * inv,
+        -this.c * inv,
+        this.a * inv,
+        (this.c * this.f - this.d * this.e) * inv,
+        (this.b * this.e - this.a * this.f) * inv,
+      ])
+    }
+    scale(sx = 1, sy = sx) {
+      return new g.DOMMatrix([this.a * sx, this.b * sx, this.c * sy, this.d * sy, this.e, this.f])
+    }
+  }
+}
+
 if (typeof g.TextDecoder === 'undefined') {
   g.TextDecoder = class TextDecoder {
     decode(input?: ArrayBuffer | ArrayBufferView): string {
@@ -239,6 +285,10 @@ import { namingChoices } from '../web/cartographer/src/gen/naming'
 import { settings, settingOf } from '../web/cartographer/src/gen/setting'
 import { autoContinents, floodLand } from '../web/cartographer/src/editor/layers'
 import { smoothRivers, type SmoothRiver } from '../web/cartographer/src/render/rivers'
+import { marginOf } from '../web/cartographer/src/render/atlas/index'
+import { LABEL_SHRINK, MIN_LABEL_PX } from '../web/cartographer/src/render/atlas/labelSize'
+import { buildAtlasChrome } from '../web/cartographer/src/render/atlas/svg/chrome'
+import { chromeFit } from '../web/cartographer/src/render/atlas/svg/inset'
 import { buildAtlasVector } from '../web/cartographer/src/render/atlas/svg/vector'
 import type { DisplayList, PathItem, TextItem } from '../web/cartographer/src/render/atlas/svg/displayList'
 import { fromWorld } from '../web/cartographer/src/settlement/fromWorld'
@@ -253,8 +303,12 @@ import { describeAt } from '../web/cartographer/src/settlement/describe'
 import { peopleStats } from '../web/cartographer/src/settlement/people'
 import { LAND_USES, landUseStats, landUseColor } from '../web/cartographer/src/settlement/landuse'
 import { defaultRegions, type SettleRegion } from '../web/cartographer/src/settlement/regions'
-import { buildSettlementVector, buildGroundVector } from '../web/cartographer/src/render/settlementMap'
+import { buildSettlementVector, buildGroundVector, buildSettlementChrome } from '../web/cartographer/src/render/settlementMap'
 import { buildTown } from '../web/cartographer/src/render/town3d/massing'
+import { townKits } from '../web/cartographer/src/render/town3d/kits'
+import { physicalTexturePixels } from '../web/cartographer/src/render/texturePixels'
+import { shoreRelief } from '../web/cartographer/src/render/aerial/lakeShore'
+import { buildMaterialMask, buildDetailMask } from '../web/cartographer/src/render/aerial/mask'
 import { holoFields } from '../web/cartographer/src/render/holo/fields'
 import { HOLO_PALETTES } from '../web/cartographer/src/render/holo/palettes'
 import { GROW_VERSION, lotAtPoint, ROAD_WIDTH, WAY_ID, checkState } from '../web/cartographer/src/settlement/grow/core'
@@ -346,6 +400,8 @@ function encodeDisplayListBinary(
   paperRGB: [number, number, number],
   elapsedMs: number,
   includeFurniture = true,
+  viewerMode = false,
+  chromeRimPt = 0,
 ): string {
   const strings: string[] = []
   const strMap = new Map<string, number>()
@@ -387,12 +443,17 @@ function encodeDisplayListBinary(
   const baseCode = (b: string) => (b === 'central' ? 1 : b === 'hanging' ? 2 : b === 'text-after-edge' ? 3 : 0)
 
   for (const seg of dl.segments) {
-    if (!includeFurniture && seg.furniture) continue
+    if (viewerMode) {
+      if (seg.space !== 'map' || seg.furniture) continue
+    } else if (!includeFurniture && seg.furniture) {
+      continue
+    }
     w.u8(2)
     w.u8(seg.space === 'map' ? 1 : 0)
     w.u8(seg.furniture ? 1 : 0)
 
     for (const it of seg.items) {
+      if (viewerMode && (it.k === 'text' || (it as any).g)) continue
       if (it.k === 'path') {
         const p = it as PathItem
         if (p.opacity <= 0.002) continue
@@ -455,10 +516,255 @@ function encodeDisplayListBinary(
     clipCount: clipOrder,
     opsBytes: w.pos,
     stringCount: strings.length,
+    labelK: dl.labelK,
+    chromeRimPt,
   })
 }
 
-// 4. Kernel state (minimal footprint — DisplayLists are never retained after binary encoding)
+// Direct Canvas2D -> compact binary opcode proxy so unmodified DisplayList.render(),
+// DisplayList.renderLabels(), buildAtlasChrome(), and buildSettlementChrome() stream directly to Swift CoreGraphics.
+// Additional opcodes:
+//   5 = SAVE
+//   6 = RESTORE
+//   7 = SET_TRANSFORM: 6*f32
+//   8 = CLIP_PATH: u32 dIdx, u8 evenOdd
+//   9 = CLIP_RECT: 4*f32 (x, y, w, h)
+//  10 = CONCAT_TRANSFORM: 6*f32
+class BinaryCanvas2D {
+  canvas: { width: number; height: number; clientWidth: number; clientHeight: number }
+  globalAlpha = 1
+  fillStyle: any = '#000000'
+  strokeStyle: any = '#000000'
+  lineWidth = 1
+  lineCap = 'butt'
+  lineJoin = 'miter'
+  font = '14px sans-serif'
+  textAlign = 'left'
+  textBaseline = 'alphabetic'
+  private lineDash: number[] = []
+  private pendingRect: [number, number, number, number] | null = null
+  private stack: {
+    globalAlpha: number
+    fillStyle: any
+    strokeStyle: any
+    lineWidth: number
+    lineCap: string
+    lineJoin: string
+    font: string
+    textAlign: string
+    textBaseline: string
+    lineDash: number[]
+  }[] = []
+  w = new BinaryWriter(65536)
+  strings: string[] = []
+  private strMap = new Map<string, number>()
+  skipFills: boolean
+
+  constructor(pxW: number, pxH: number, cssW: number, cssH: number, skipFills = false) {
+    this.canvas = { width: pxW, height: pxH, clientWidth: cssW, clientHeight: cssH }
+    this.skipFills = skipFills
+  }
+
+  private intern(s: string, dedup = false): number {
+    if (dedup) {
+      const ex = this.strMap.get(s)
+      if (ex !== undefined) return ex
+      const idx = this.strings.length
+      this.strings.push(s)
+      this.strMap.set(s, idx)
+      return idx
+    }
+    const idx = this.strings.length
+    this.strings.push(s)
+    return idx
+  }
+
+  save() {
+    this.stack.push({
+      globalAlpha: this.globalAlpha,
+      fillStyle: this.fillStyle,
+      strokeStyle: this.strokeStyle,
+      lineWidth: this.lineWidth,
+      lineCap: this.lineCap,
+      lineJoin: this.lineJoin,
+      font: this.font,
+      textAlign: this.textAlign,
+      textBaseline: this.textBaseline,
+      lineDash: this.lineDash.slice(),
+    })
+    this.w.u8(5)
+  }
+
+  restore() {
+    const prev = this.stack.pop()
+    if (prev) {
+      this.globalAlpha = prev.globalAlpha
+      this.fillStyle = prev.fillStyle
+      this.strokeStyle = prev.strokeStyle
+      this.lineWidth = prev.lineWidth
+      this.lineCap = prev.lineCap
+      this.lineJoin = prev.lineJoin
+      this.font = prev.font
+      this.textAlign = prev.textAlign
+      this.textBaseline = prev.textBaseline
+      this.lineDash = prev.lineDash
+    }
+    this.w.u8(6)
+  }
+
+  setTransform(a: number, b: number, c: number, d: number, e: number, f: number) {
+    this.w.u8(7)
+    this.w.f32(a); this.w.f32(b); this.w.f32(c); this.w.f32(d); this.w.f32(e); this.w.f32(f)
+  }
+
+  transform(a: number, b: number, c: number, d: number, e: number, f: number) {
+    this.w.u8(10)
+    this.w.f32(a); this.w.f32(b); this.w.f32(c); this.w.f32(d); this.w.f32(e); this.w.f32(f)
+  }
+
+  translate(x: number, y: number) {
+    if (x === 0 && y === 0) return
+    this.transform(1, 0, 0, 1, x, y)
+  }
+
+  scale(sx: number, sy: number) {
+    if (sx === 1 && sy === 1) return
+    this.transform(sx, 0, 0, sy, 0, 0)
+  }
+
+  rotate(rad: number) {
+    if (rad === 0) return
+    const c = Math.cos(rad)
+    const s = Math.sin(rad)
+    this.transform(c, s, -s, c, 0, 0)
+  }
+
+  setLineDash(dash: number[]) {
+    this.lineDash = Array.isArray(dash) ? dash.slice(0, 16) : []
+  }
+
+  beginPath() {
+    this.pendingRect = null
+  }
+
+  rect(x: number, y: number, w: number, h: number) {
+    this.pendingRect = [x, y, w, h]
+  }
+
+  clip(pathOrRule?: any, rule?: string) {
+    if (pathOrRule && typeof pathOrRule === 'object' && typeof pathOrRule.d === 'string') {
+      if (!pathOrRule.d) return
+      this.w.u8(8)
+      this.w.u32(this.intern(pathOrRule.d, false))
+      this.w.u8(rule === 'evenodd' ? 1 : 0)
+    } else if (this.pendingRect) {
+      const [x, y, rw, rh] = this.pendingRect
+      this.pendingRect = null
+      this.w.u8(9)
+      this.w.f32(x); this.w.f32(y); this.w.f32(rw); this.w.f32(rh)
+    }
+  }
+
+  fill(p2d?: any, rule?: string) {
+    if (this.skipFills || this.globalAlpha <= 0.002) return
+    if (typeof this.fillStyle !== 'string') return
+    const d = p2d && typeof p2d.d === 'string' ? p2d.d : ''
+    if (!d) return
+    const rgba = packCSSColor(this.fillStyle, 1.0)
+    if ((rgba & 255) === 0) return
+    this.w.u8(3)
+    this.w.u32(this.intern(d, false))
+    this.w.f32(this.globalAlpha)
+    this.w.u8(1 | (rule === 'evenodd' ? 2 : 0))
+    this.w.u32(rgba)
+    this.w.u32(0)
+    this.w.f32(0)
+    this.w.u8(0)
+    this.w.u8(0)
+    this.w.i32(-1)
+    this.w.u8(0)
+  }
+
+  fillRect(x: number, y: number, rw: number, rh: number) {
+    if (this.skipFills || this.globalAlpha <= 0.002) return
+    if (typeof this.fillStyle !== 'string') return
+    const rgba = packCSSColor(this.fillStyle, 1.0)
+    if ((rgba & 255) === 0) return
+    const d = `M${x} ${y}H${x + rw}V${y + rh}H${x}Z`
+    this.w.u8(3)
+    this.w.u32(this.intern(d, false))
+    this.w.f32(this.globalAlpha)
+    this.w.u8(1)
+    this.w.u32(rgba)
+    this.w.u32(0)
+    this.w.f32(0)
+    this.w.u8(0)
+    this.w.u8(0)
+    this.w.i32(-1)
+    this.w.u8(0)
+  }
+
+  stroke(p2d?: any) {
+    if (this.globalAlpha <= 0.002 || this.lineWidth <= 0.001) return
+    if (typeof this.strokeStyle !== 'string') return
+    const d = p2d && typeof p2d.d === 'string' ? p2d.d : ''
+    if (!d) return
+    const rgba = packCSSColor(this.strokeStyle, 1.0)
+    if ((rgba & 255) === 0) return
+    const cap = this.lineCap === 'round' ? 1 : this.lineCap === 'square' ? 2 : 0
+    const join = this.lineJoin === 'round' ? 1 : this.lineJoin === 'bevel' ? 2 : 0
+    this.w.u8(3)
+    this.w.u32(this.intern(d, false))
+    this.w.f32(this.globalAlpha)
+    this.w.u8(4)
+    this.w.u32(0)
+    this.w.u32(rgba)
+    this.w.f32(this.lineWidth)
+    this.w.u8(cap)
+    this.w.u8(join)
+    this.w.i32(-1)
+    const dLen = this.lineDash.length
+    this.w.u8(dLen)
+    for (let k = 0; k < dLen; k++) this.w.f32(this.lineDash[k])
+  }
+
+  private emitText(text: string, x: number, y: number, isStroke: boolean) {
+    if (!text || this.globalAlpha <= 0.002) return
+    const style = isStroke ? this.strokeStyle : this.fillStyle
+    if (typeof style !== 'string') return
+    const rgba = packCSSColor(style, 1.0)
+    if ((rgba & 255) === 0) return
+    if (isStroke && this.lineWidth <= 0.05) return
+    const alignCode = this.textAlign === 'center' || this.textAlign === 'middle' ? 1 : this.textAlign === 'right' || this.textAlign === 'end' ? 2 : 0
+    const baseCode = this.textBaseline === 'middle' || this.textBaseline === 'central' ? 1 : this.textBaseline === 'top' || this.textBaseline === 'hanging' ? 2 : this.textBaseline === 'bottom' || this.textBaseline === 'text-after-edge' ? 3 : 0
+    this.w.u8(4)
+    this.w.u32(this.intern(text, false))
+    this.w.u32(this.intern(this.font, true))
+    this.w.f32(x)
+    this.w.f32(y)
+    this.w.f32(this.globalAlpha)
+    this.w.u8(alignCode)
+    this.w.u8(baseCode)
+    this.w.u8(isStroke ? 2 : 1)
+    this.w.u32(isStroke ? 0 : rgba)
+    this.w.u32(isStroke ? rgba : 0)
+    this.w.f32(isStroke ? this.lineWidth : 0)
+  }
+
+  fillText(text: string, x: number, y: number) {
+    this.emitText(String(text ?? ''), x, y, false)
+  }
+
+  strokeText(text: string, x: number, y: number) {
+    this.emitText(String(text ?? ''), x, y, true)
+  }
+
+  createPattern() { return { setTransform() {} } }
+  createRadialGradient() { return { addColorStop() {} } }
+  createLinearGradient() { return { addColorStop() {} } }
+}
+
+// 4. Kernel state (retains only the active module's DisplayList for dynamic viewport LOD & labels)
 let bootPromise: Promise<void> | null = null
 let booted = false
 
@@ -467,15 +773,19 @@ let currentRivers: SmoothRiver[] = []
 let currentWorldCache: WorldCache = {}
 let currentWorldEdits: WorldEdits = {}
 let currentTerrainEditRev = 0
+let currentWorldDisplayList: DisplayList | null = null
 
 let currentSettlement: Settlement | null = null
 let currentSettlementView: Settlement | null = null
 let currentSettlementHistory: SettlementHistory | null = null
 let currentSettlementRegions: SettleRegion[] = []
+let currentSettlementDisplayList: DisplayList | null = null
 
 let currentGrowState: GrowState | null = null
 let currentGrowDriver: GrowDriver | null = null
 let currentGrowHorizon = 3000
+let currentGrowSettlement: Settlement | null = null
+let currentGrowDisplayList: DisplayList | null = null
 
 const measurer = makeHeadlessCanvas(1, 1).getContext() as unknown as CanvasRenderingContext2D
 
@@ -1592,7 +1902,7 @@ const StoryKitKernel = {
     })
   },
 
-  async buildWorldDisplayListBinary(styleId: StyleId, optsJSON: string, scale = 2): Promise<string> {
+  async buildWorldDisplayListBinary(styleId: StyleId, optsJSON: string, scale = 2, viewerMode = true): Promise<string> {
     if (!currentWorld) throw new Error('No world generated')
     const raw = optsJSON ? JSON.parse(optsJSON) : {}
     if (typeof raw.fontPreset === 'string' && raw.fontPreset) {
@@ -1614,11 +1924,19 @@ const StoryKitKernel = {
     const t0 = g.performance.now()
     const dl = await buildAtlasVector(currentWorld, currentRivers, styleId, opts, measurer, scale)
     const elapsedMs = Math.round(g.performance.now() - t0)
+    if (viewerMode) {
+      currentWorldDisplayList = dl
+      currentSettlementDisplayList = null
+      currentGrowDisplayList = null
+    }
+    const chromeRimPt = Math.round(marginOf(theme, 1.6))
     return encodeDisplayListBinary(
       dl,
       [Math.round(theme.paper[0]), Math.round(theme.paper[1]), Math.round(theme.paper[2])],
       elapsedMs,
       includeFurniture,
+      viewerMode,
+      chromeRimPt,
     )
   },
 
@@ -1785,7 +2103,7 @@ const StoryKitKernel = {
     )
   },
 
-  buildSettlementDisplayListBinary(styleId: string, optsJSON: string): string {
+  buildSettlementDisplayListBinary(styleId: string, optsJSON: string, viewerMode = true): string {
     const st = currentSettlementView ?? currentSettlement
     if (!st) throw new Error('No settlement generated')
     const raw = optsJSON ? JSON.parse(optsJSON) : {}
@@ -1796,13 +2114,19 @@ const StoryKitKernel = {
       view: raw.view ?? (raw.zoning ? 'zoning' : 'map'),
       hidden: Array.isArray(raw.hidden) ? raw.hidden : [],
       regions: currentSettlementRegions,
+      lang: getCurrentLang,
       ...raw,
     }
     const theme = settleThemes.get(styleId)
     const t0 = g.performance.now()
     const dl = buildSettlementVector(st, styleId, opts, measurer)
     const elapsedMs = Math.round(g.performance.now() - t0)
-    return encodeDisplayListBinary(dl, parseHexOrRgb(theme.paper), elapsedMs, true)
+    if (viewerMode) {
+      currentSettlementDisplayList = dl
+      currentWorldDisplayList = null
+      currentGrowDisplayList = null
+    }
+    return encodeDisplayListBinary(dl, parseHexOrRgb(theme.paper), elapsedMs, true, viewerMode, 30)
   },
 
   exportSettlementSVG(styleId: string, optsJSON: string): string {
@@ -2050,16 +2374,262 @@ const StoryKitKernel = {
     return JSON.stringify({ ok: true, summary: summarizeGrow(currentGrowState!, currentGrowDriver!, 0) })
   },
 
-  buildGrowDisplayListBinary(styleId: string): string {
+  buildGrowDisplayListBinary(styleId: string, viewerMode = true): string {
     if (!currentGrowState) throw new Error('Grow not initialized')
     const theme = settleThemes.get(styleId)
     const cult = cultures.get(currentGrowState.terrain.culture)
     const fieldKind = cult.traits.paddy ? 'paddy' : 'crop'
     const t0 = g.performance.now()
     const st = toSettlement(currentGrowState, { fieldKind })
-    const dl = buildSettlementVector(st, styleId, { labels: false, contours: true }, measurer)
+    const dl = buildSettlementVector(st, styleId, { labels: false, contours: true, lang: getCurrentLang }, measurer)
     const elapsedMs = Math.round(g.performance.now() - t0)
-    return encodeDisplayListBinary(dl, parseHexOrRgb(theme.paper), elapsedMs, true)
+    if (viewerMode) {
+      currentGrowSettlement = st
+      currentGrowDisplayList = dl
+      currentWorldDisplayList = null
+      currentSettlementDisplayList = null
+    }
+    return encodeDisplayListBinary(dl, parseHexOrRgb(theme.paper), elapsedMs, true, viewerMode, 30)
+  },
+
+  // Dynamic 2D Viewport LOD: re-renders ONLY the visible frameBox slice from the retained vector DisplayList
+  // at native Retina pixel resolution with Cartographer's fineK hairline scaling & minScale detail reveal.
+  renderViewportDetailBinary(
+    moduleName: string,
+    boxW: number,
+    boxH: number,
+    dpr: number,
+    ox: number,
+    oy: number,
+    k: number,
+    skipBaseFills: boolean,
+  ): string {
+    const dl =
+      moduleName === 'world'
+        ? currentWorldDisplayList
+        : moduleName === 'settlement'
+          ? currentSettlementDisplayList
+          : currentGrowDisplayList
+    if (!dl) throw new Error('No retained DisplayList for module ' + moduleName)
+    const t0 = g.performance.now()
+    const pxW = Math.max(1, Math.round(boxW * dpr))
+    const pxH = Math.max(1, Math.round(boxH * dpr))
+    const bin = new BinaryCanvas2D(pxW, pxH, Math.max(1, boxW), Math.max(1, boxH), false)
+    if (skipBaseFills && dl.segments.length > 1) {
+      // Only skip the first map segment's base terrain fills (like VectorDisplayListRasterizer), preserving lakes, rivers, forests & cities!
+      const origSegs = dl.segments
+      const firstMapIdx = origSegs.findIndex((s) => s.space === 'map' && !s.furniture)
+      if (firstMapIdx >= 0) {
+        const filtered = origSegs.map((seg, idx) =>
+          idx === firstMapIdx
+            ? { ...seg, items: seg.items.filter((it) => it.k !== 'path' || !!it.stroke) }
+            : seg,
+        )
+        ;(dl as any).segments = filtered
+        try {
+          dl.render(bin as unknown as CanvasRenderingContext2D, k * dpr, ox * dpr, oy * dpr, 'map', false, k)
+        } finally {
+          ;(dl as any).segments = origSegs
+        }
+      } else {
+        dl.render(bin as unknown as CanvasRenderingContext2D, k * dpr, ox * dpr, oy * dpr, 'map', false, k)
+      }
+    } else {
+      dl.render(bin as unknown as CanvasRenderingContext2D, k * dpr, ox * dpr, oy * dpr, 'map', false, k)
+    }
+    g.__storykitBinaryOps = bin.w.finish()
+    g.__storykitBinaryStrings = bin.strings
+    return JSON.stringify({
+      elapsedMs: Math.round(g.performance.now() - t0),
+      widthPx: pxW,
+      heightPx: pxH,
+      opsBytes: bin.w.pos,
+      stringCount: bin.strings.length,
+    })
+  },
+
+  // Dynamic 2D Labels + Cartographic Chrome (AtlasViewer parity, split into 2 tightly-cropped streams):
+  // 1) Builds live chrome (paper rim, double frame, dynamic lat/lon degStep ticks, live scalebar, cartouche, compass, legend)
+  // 2) Renders pure map-space labels (with 36pt overscan around frameBox for zero-edge-gap 120Hz GPU reprojection!)
+  // 3) Renders pure stage-space chrome cropped tightly to frameBox + rimPt (cuts raster pixels by ~40%).
+  renderViewportLabelsAndChromeBinary(
+    moduleName: string,
+    styleId: string,
+    optsJSON: string,
+    viewW: number,
+    viewH: number,
+    dpr: number,
+    ox: number,
+    oy: number,
+    k: number,
+    boxX: number,
+    boxY: number,
+    boxW: number,
+    boxH: number,
+    ornaments: boolean,
+  ): string {
+    const dl =
+      moduleName === 'world'
+        ? currentWorldDisplayList
+        : moduleName === 'settlement'
+          ? currentSettlementDisplayList
+          : currentGrowDisplayList
+    if (!dl) throw new Error('No retained DisplayList for module ' + moduleName)
+    const t0 = g.performance.now()
+    const box = { x: boxX, y: boxY, w: boxW, h: boxH }
+
+    let chromeList: DisplayList | null = null
+    let rimPt = 0
+    if (moduleName === 'world' && currentWorld) {
+      const theme = themeById(styleId as StyleId)
+      rimPt = Math.round(marginOf(theme, 1.6) * chromeFit(viewW))
+      chromeList = buildAtlasChrome(
+        currentWorld,
+        styleId as StyleId,
+        dl,
+        { x: ox, y: oy, k },
+        measurer,
+        viewW,
+        viewH,
+        box,
+        null,
+        ornaments,
+      )
+    } else if (moduleName === 'settlement') {
+      const st = currentSettlementView ?? currentSettlement
+      if (st) {
+        const raw = optsJSON ? JSON.parse(optsJSON) : {}
+        const opts = {
+          labels: true,
+          contours: true,
+          view: raw.view ?? (raw.zoning ? 'zoning' : 'map'),
+          hidden: Array.isArray(raw.hidden) ? raw.hidden : [],
+          regions: currentSettlementRegions,
+          lang: getCurrentLang,
+          ...raw,
+          ornaments,
+        }
+        rimPt = Math.round(30 * chromeFit(viewW))
+        chromeList = buildSettlementChrome(st, styleId, opts, measurer, viewW, viewH, box, k, null)
+      }
+    } else if (moduleName === 'grow' && currentGrowSettlement) {
+      rimPt = Math.round(30 * chromeFit(viewW))
+      chromeList = buildSettlementChrome(
+        currentGrowSettlement,
+        styleId,
+        { labels: false, contours: true, ornaments, lang: getCurrentLang },
+        measurer,
+        viewW,
+        viewH,
+        box,
+        k,
+        null,
+      )
+    }
+
+    const keepOutList: [number, number, number, number][] = chromeList
+      ? chromeList.keepOut.map((b) => [b[0], b[1], b[2], b[3]])
+      : []
+
+    // Also include interior chrome ornaments (title cartouche, compass rose, legend) so area labels
+    // and progressive sub-labels automatically dodge them instead of sliding underneath.
+    if (chromeList) {
+      const midX = boxX + boxW * 0.5
+      const midY = boxY + boxH * 0.5
+      const quads: ([number, number, number, number] | null)[] = [null, null, null, null]
+      const addQuad = (qi: number, b: [number, number, number, number]) => {
+        const cur = quads[qi]
+        if (!cur) quads[qi] = [b[0], b[1], b[2], b[3]]
+        else {
+          cur[0] = Math.min(cur[0], b[0])
+          cur[1] = Math.min(cur[1], b[1])
+          cur[2] = Math.max(cur[2], b[2])
+          cur[3] = Math.max(cur[3], b[3])
+        }
+      }
+      for (const seg of chromeList.segments) {
+        for (const it of seg.items) {
+          const b = it.bbox
+          if (!b) continue
+          const bw = b[2] - b[0]
+          const bh = b[3] - b[1]
+          if (bw <= 0 || bh <= 0) continue
+          if (b[0] < boxX + 3 || b[1] < boxY + 3 || b[2] > boxX + boxW - 3 || b[3] > boxY + boxH - 3) continue
+          if (bw > boxW * 0.65 || bh > boxH * 0.65) continue
+          const cx = (b[0] + b[2]) * 0.5
+          const cy = (b[1] + b[3]) * 0.5
+          const qi = (cx >= midX ? 1 : 0) + (cy >= midY ? 2 : 0)
+          addQuad(qi, b)
+        }
+      }
+      for (const q of quads) {
+        if (q) keepOutList.push([q[0] - 8, q[1] - 8, q[2] + 8, q[3] + 8])
+      }
+    }
+
+    // 1. Dynamic labels stream (cropped to frameBox + 36pt overscan; Metal shader clips live frameBox & reprojects at 120Hz!)
+    const padPt = 36
+    const lRectX = boxX - padPt
+    const lRectY = boxY - padPt
+    const lRectW = boxW + padPt * 2
+    const lRectH = boxH + padPt * 2
+    const lPxW = Math.max(1, Math.round(lRectW * dpr))
+    const lPxH = Math.max(1, Math.round(lRectH * dpr))
+    const labelsBin = new BinaryCanvas2D(lPxW, lPxH, Math.max(1, lRectW), Math.max(1, lRectH), false)
+
+    const kl = Math.max(dl.labelK * LABEL_SHRINK, Math.min(dl.labelK, k))
+    const visLocal: [number, number, number, number] = [
+      padPt * dpr,
+      padPt * dpr,
+      (padPt + boxW) * dpr,
+      (padPt + boxH) * dpr,
+    ]
+    const keepOutLocal: [number, number, number, number][] = keepOutList.map((b) => [
+      (b[0] - lRectX) * dpr,
+      (b[1] - lRectY) * dpr,
+      (b[2] - lRectX) * dpr,
+      (b[3] - lRectY) * dpr,
+    ])
+    dl.renderLabels(
+      labelsBin as unknown as CanvasRenderingContext2D,
+      k * dpr,
+      (ox - lRectX) * dpr,
+      (oy - lRectY) * dpr,
+      kl / k,
+      visLocal,
+      MIN_LABEL_PX * dpr,
+      dpr,
+      keepOutLocal,
+    )
+
+    // 2. Dynamic stage-fixed chrome stream (cropped tightly to outer paper rim around frameBox)
+    const cPad = rimPt + 2
+    const cRectX = boxX - cPad
+    const cRectY = boxY - cPad
+    const cRectW = boxW + cPad * 2
+    const cRectH = boxH + cPad * 2
+    const cPxW = Math.max(1, Math.round(cRectW * dpr))
+    const cPxH = Math.max(1, Math.round(cRectH * dpr))
+    const chromeBin = new BinaryCanvas2D(cPxW, cPxH, Math.max(1, cRectW), Math.max(1, cRectH), false)
+    if (chromeList) {
+      chromeList.render(chromeBin as unknown as CanvasRenderingContext2D, dpr, -cRectX * dpr, -cRectY * dpr)
+    }
+
+    g.__storykitLabelsOps = labelsBin.w.finish()
+    g.__storykitLabelsStrings = labelsBin.strings
+    g.__storykitChromeOps = chromeBin.w.finish()
+    g.__storykitChromeStrings = chromeBin.strings
+
+    return JSON.stringify({
+      elapsedMs: Math.round(g.performance.now() - t0),
+      rimPt,
+      labelsWidthPx: lPxW,
+      labelsHeightPx: lPxH,
+      labelsRectPt: [lRectX, lRectY, lRectW, lRectH],
+      chromeWidthPx: cPxW,
+      chromeHeightPx: cPxH,
+      chromeRectPt: [cRectX, cRectY, cRectW, cRectH],
+    })
   },
 
   exportGrowSVG(styleId: string): string {
@@ -2069,6 +2639,150 @@ const StoryKitKernel = {
     const st = toSettlement(currentGrowState, { fieldKind })
     const dl = buildSettlementVector(st, styleId, { labels: false, contours: true }, measurer)
     return dl.toSVG()
+  },
+
+  buildAerialBundleJSON(): string {
+    if (!currentWorld) throw new Error('World not generated')
+    const w = currentWorld
+    const t0 = g.performance.now()
+    const relief = shoreRelief(w)
+    const worldWithRelief = relief === w.elevation ? w : { ...w, elevation: relief }
+    const mask = buildMaterialMask(worldWithRelief)
+    const mask2 = buildDetailMask(w)
+    const tex = physicalTexturePixels(worldWithRelief, 2)
+    const colorU8 = new Uint8Array(tex.color.buffer, tex.color.byteOffset, tex.color.byteLength)
+
+    // Rasterize smooth roads & rivers into a 2W × 2H RGBA8 texture:
+    // R = road mask, G = major road flag, B = river water surface mask, A = valley carve depth (0..1 -> 0..0.18 km)
+    const rw = tex.width
+    const rh = tex.height
+    const roadRiver = new Uint8Array(rw * rh * 4)
+    const sx = (rw - 1) / Math.max(1, w.W - 1)
+    const sy = (rh - 1) / Math.max(1, w.H - 1)
+
+    const stampDisc = (cx: number, cy: number, rad: number, ch: number, val: number, soft: boolean) => {
+      const r = Math.max(0.75, rad)
+      const x0 = Math.max(0, Math.floor(cx - r - 1))
+      const x1 = Math.min(rw - 1, Math.ceil(cx + r + 1))
+      const y0 = Math.max(0, Math.floor(cy - r - 1))
+      const y1 = Math.min(rh - 1, Math.ceil(cy + r + 1))
+      for (let py = y0; py <= y1; py++) {
+        const dy = py - cy
+        for (let px = x0; px <= x1; px++) {
+          const dx = px - cx
+          const d = Math.hypot(dx, dy)
+          if (d > r + 0.8) continue
+          const f = soft ? Math.max(0, Math.min(1, 1 - d / (r + 0.5))) : Math.max(0, Math.min(1, (r + 0.6 - d) / 1.1))
+          const v = Math.round(val * f * 255)
+          const idx = (py * rw + px) * 4 + ch
+          if (v > roadRiver[idx]) roadRiver[idx] = v
+        }
+      }
+    }
+
+    // Rivers: blue channel = water ribbon, alpha channel = valley carve
+    for (const rv of currentRivers) {
+      const pts = rv.pts
+      if (!pts || pts.length < 2) continue
+      const flows = rv.flows
+      for (let i = 1; i < pts.length; i++) {
+        const ax = pts[i - 1][0] * sx
+        const ay = pts[i - 1][1] * sy
+        const bx = pts[i][0] * sx
+        const by = pts[i][1] * sy
+        const fl = flows ? (flows[i] ?? flows[i - 1] ?? 40) : 40
+        const wPx = Math.min(3.8, 0.75 + Math.log2(1 + Math.max(0, fl) * 0.04) * 0.42)
+        const carveVal = Math.min(1.0, 0.25 + Math.log2(1 + Math.max(0, fl) * 0.05) * 0.14)
+        const dist = Math.hypot(bx - ax, by - ay)
+        const steps = Math.max(1, Math.ceil(dist * 1.4))
+        for (let s = 0; s <= steps; s++) {
+          const u = s / steps
+          const px = ax + (bx - ax) * u
+          const py = ay + (by - ay) * u
+          stampDisc(px, py, wPx, 2, 1.0, false)
+          stampDisc(px, py, wPx * 2.2, 3, carveVal, true)
+        }
+      }
+    }
+
+    // Roads: red channel = road density, green channel = highway/major weight
+    for (const rd of w.roads ?? []) {
+      const pts = rd.pts
+      if (!pts || pts.length < 2) continue
+      const isMajor = rd.kind === 'main' || rd.kind === 'imperial' || rd.kind === 'highway'
+      const wPx = isMajor ? 1.55 : 1.05
+      for (let i = 1; i < pts.length; i++) {
+        const ax = pts[i - 1][0] * sx
+        const ay = pts[i - 1][1] * sy
+        const bx = pts[i][0] * sx
+        const by = pts[i][1] * sy
+        const dist = Math.hypot(bx - ax, by - ay)
+        const steps = Math.max(1, Math.ceil(dist * 1.5))
+        for (let s = 0; s <= steps; s++) {
+          const u = s / steps
+          const px = ax + (bx - ax) * u
+          const py = ay + (by - ay) * u
+          stampDisc(px, py, wPx, 0, 1.0, false)
+          if (isMajor) stampDisc(px, py, wPx, 1, 1.0, false)
+        }
+      }
+    }
+
+    g.__storykitAerial = {
+      relief,
+      color: colorU8,
+      mask,
+      mask2,
+      roadRiver,
+    }
+
+    const plainKit = {
+      roof: 'gable',
+      plan: 'organic',
+      walls: ['#d8cbb0'],
+      roofs: ['#a5553c'],
+      landmark: 'spire',
+      landmarkRoof: '',
+      rampart: '#9c948a',
+      size: [0.062, 0.05, 0.06],
+    }
+
+    const cities: any[] = []
+    for (const l of w.labels) {
+      if (!isSettlement(l)) continue
+      const gx = Math.min(w.W - 1, Math.max(0, Math.round(l.x)))
+      const gy = Math.min(w.H - 1, Math.max(0, Math.round(l.y)))
+      const p = w.political
+      const ci = p ? p.county[gy * w.W + gx] : -1
+      const cultId = p && ci >= 0 && ci < p.counties.length ? p.cultures[p.counties[ci].culture]?.town : w.townCulture
+      const kit = (cultId && townKits.has(cultId) ? townKits.get(cultId).mini : undefined) ?? plainKit
+      cities.push({
+        name: placeName(l),
+        x: l.x,
+        y: l.y,
+        kind: l.kind,
+        weight: l.weight ?? 3000,
+        roof: kit.roof ?? 'gable',
+        plan: kit.plan ?? 'organic',
+        landmark: kit.landmark ?? 'spire',
+        walls: kit.walls ?? plainKit.walls,
+        roofs: kit.roofs ?? plainKit.roofs,
+        landmarkRoof: kit.landmarkRoof ?? '',
+        rampart: kit.rampart ?? plainKit.rampart,
+        size: kit.size ?? plainKit.size,
+      })
+    }
+
+    return JSON.stringify({
+      W: w.W,
+      H: w.H,
+      colorW: rw,
+      colorH: rh,
+      kmPerCell: w.kmPerCell || 10,
+      seed: w.params.seed,
+      elapsedMs: Math.round(g.performance.now() - t0),
+      cities,
+    })
   },
 
   buildHoloFieldsJSON(): string {
@@ -2235,16 +2949,30 @@ const StoryKitKernel = {
   releaseTransientBuffers() {
     g.__storykitBinaryOps = null
     g.__storykitBinaryStrings = null
+    g.__storykitLabelsOps = null
+    g.__storykitLabelsStrings = null
+    g.__storykitChromeOps = null
+    g.__storykitChromeStrings = null
     g.__storykitTown3D = null
     g.__storykitHolo = null
+    g.__storykitAerial = null
   },
 
   releaseCaches() {
     g.__storykitBinaryOps = null
     g.__storykitBinaryStrings = null
+    g.__storykitLabelsOps = null
+    g.__storykitLabelsStrings = null
+    g.__storykitChromeOps = null
+    g.__storykitChromeStrings = null
     g.__storykitTerrainEdit = null
     g.__storykitTown3D = null
     g.__storykitHolo = null
+    g.__storykitAerial = null
+    currentWorldDisplayList = null
+    currentSettlementDisplayList = null
+    currentGrowDisplayList = null
+    currentGrowSettlement = null
   },
 }
 

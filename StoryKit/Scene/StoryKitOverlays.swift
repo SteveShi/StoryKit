@@ -74,11 +74,25 @@ extension StoryKitSceneController {
         }
     }
 
+    internal func activeMapFrameBox(viewportPt: CGSize) -> CGRect {
+        guard let renderer = store.metalRenderer else {
+            return CGRect(origin: .zero, size: viewportPt)
+        }
+        let inner = stageInnerRect(viewportPt: viewportPt)
+        let box = renderer.computeFrameBox(camera: camera, stageInnerRect: inner)
+        if box.width > 40 && box.height > 40 {
+            return box
+        }
+        return inner
+    }
+
     // MARK: - Interactive Area / Region Polygon & Vertex Drag Overlay
 
     private func drawInteractivePolygonOverlay(ctx: RenderContext, input: ZeroKitFrameInput) {
         let pal = ctx.palette
         guard let renderer = store.metalRenderer else { return }
+        let frameClip = activeMapFrameBox(viewportPt: input.viewportPt)
+        guard frameClip.width > 20, frameClip.height > 20 else { return }
 
         if store.module == .world && store.worldCanvasMode == .areas {
             for area in store.worldAreas {
@@ -89,11 +103,11 @@ extension StoryKitSceneController {
                 }
                 let strokeCol = isSel ? pal.accent : SIMD4<Float>(0.25, 0.55, 0.75, 0.75)
                 if pts.count >= 2 {
-                    ctx.addPolyline(pts, widthPt: isSel ? 2.4 : 1.4, color: strokeCol, closed: true, layer: .overlay)
+                    ctx.addPolyline(pts, widthPt: isSel ? 2.4 : 1.4, color: strokeCol, closed: true, clipPt: frameClip, layer: .overlay)
                 }
                 if isSel {
-                    for pt in pts {
-                        ctx.addRect(CGRect(x: pt.x - 4.5, y: pt.y - 4.5, width: 9, height: 9), radiusPt: 4.5, fill: SIMD4<Float>(1, 1, 1, 1), border: pal.accent, borderWidthPt: 1.6, layer: .overlay)
+                    for pt in pts where frameClip.contains(pt) {
+                        ctx.addRect(CGRect(x: pt.x - 4.5, y: pt.y - 4.5, width: 9, height: 9), radiusPt: 4.5, fill: SIMD4<Float>(1, 1, 1, 1), border: pal.accent, borderWidthPt: 1.6, clipPt: frameClip, layer: .overlay)
                     }
                 }
                 if area.at.count >= 2 {
@@ -101,8 +115,10 @@ extension StoryKitSceneController {
                     let nm = store.language == "zh" ? area.zh : area.name
                     let tw = ctx.measureWidth(nm, role: .semibold, sizePt: 11) + 12
                     let pill = CGRect(x: cPt.x - tw * 0.5, y: cPt.y - 10, width: tw, height: 20)
-                    ctx.addRect(pill, radiusPt: 10, fill: isSel ? pal.accent : pal.surfaceElevated, border: pal.glassBorder, borderWidthPt: 0.7, layer: .overlay)
-                    ctx.drawText(nm, xPt: Float(pill.minX + 6), yPt: Float(pill.minY + 4), role: .semibold, sizePt: 11, color: isSel ? SIMD4(1, 1, 1, 1) : pal.textPrimary, layer: .overlay)
+                    if frameClip.insetBy(dx: 4, dy: 4).contains(cPt) {
+                        ctx.addRect(pill, radiusPt: 10, fill: isSel ? pal.accent : pal.surfaceElevated, border: pal.glassBorder, borderWidthPt: 0.7, clipPt: frameClip, layer: .overlay)
+                        ctx.drawText(nm, xPt: Float(pill.minX + 6), yPt: Float(pill.minY + 4), role: .semibold, sizePt: 11, color: isSel ? SIMD4(1, 1, 1, 1) : pal.textPrimary, clipPt: frameClip, layer: .overlay)
+                    }
                 }
             }
         } else if store.module == .settlement && store.settlementRegionsMode, let s = store.settlementSummary {
@@ -114,11 +130,11 @@ extension StoryKitSceneController {
                 }
                 let strokeCol = isSel ? pal.accent : SIMD4<Float>(0.78, 0.45, 0.22, 0.80)
                 if pts.count >= 2 {
-                    ctx.addPolyline(pts, widthPt: isSel ? 2.4 : 1.5, color: strokeCol, closed: true, layer: .overlay)
+                    ctx.addPolyline(pts, widthPt: isSel ? 2.4 : 1.5, color: strokeCol, closed: true, clipPt: frameClip, layer: .overlay)
                 }
                 if isSel {
-                    for pt in pts {
-                        ctx.addRect(CGRect(x: pt.x - 4.5, y: pt.y - 4.5, width: 9, height: 9), radiusPt: 4.5, fill: SIMD4<Float>(1, 1, 1, 1), border: pal.accent, borderWidthPt: 1.6, layer: .overlay)
+                    for pt in pts where frameClip.contains(pt) {
+                        ctx.addRect(CGRect(x: pt.x - 4.5, y: pt.y - 4.5, width: 9, height: 9), radiusPt: 4.5, fill: SIMD4<Float>(1, 1, 1, 1), border: pal.accent, borderWidthPt: 1.6, clipPt: frameClip, layer: .overlay)
                     }
                 }
                 if reg.at.count >= 2 {
@@ -126,8 +142,10 @@ extension StoryKitSceneController {
                     let nm = store.language == "zh" ? reg.zh : reg.name
                     let tw = ctx.measureWidth(nm, role: .semibold, sizePt: 11) + 12
                     let pill = CGRect(x: cPt.x - tw * 0.5, y: cPt.y - 10, width: tw, height: 20)
-                    ctx.addRect(pill, radiusPt: 10, fill: isSel ? pal.accent : pal.surfaceElevated, border: pal.glassBorder, borderWidthPt: 0.7, layer: .overlay)
-                    ctx.drawText(nm, xPt: Float(pill.minX + 6), yPt: Float(pill.minY + 4), role: .semibold, sizePt: 11, color: isSel ? SIMD4(1, 1, 1, 1) : pal.textPrimary, layer: .overlay)
+                    if frameClip.insetBy(dx: 4, dy: 4).contains(cPt) {
+                        ctx.addRect(pill, radiusPt: 10, fill: isSel ? pal.accent : pal.surfaceElevated, border: pal.glassBorder, borderWidthPt: 0.7, clipPt: frameClip, layer: .overlay)
+                        ctx.drawText(nm, xPt: Float(pill.minX + 6), yPt: Float(pill.minY + 4), role: .semibold, sizePt: 11, color: isSel ? SIMD4(1, 1, 1, 1) : pal.textPrimary, clipPt: frameClip, layer: .overlay)
+                    }
                 }
             }
         }
@@ -135,6 +153,8 @@ extension StoryKitSceneController {
 
     internal func hitTestPolygonHandle(at screenPt: CGPoint) -> PolyDragTarget? {
         guard let renderer = store.metalRenderer else { return nil }
+        let frameClip = activeMapFrameBox(viewportPt: lastViewportPt)
+        guard frameClip.isEmpty || frameClip.contains(screenPt) else { return nil }
         let hitR: CGFloat = 11.0
 
         if store.module == .world && store.worldCanvasMode == .areas {
@@ -365,15 +385,16 @@ extension StoryKitSceneController {
         guard store.module == .grow, !store.growRoadDraftPts.isEmpty,
               let renderer = store.metalRenderer, let s = store.growSummary else { return }
         let pal = ctx.palette
+        let frameClip = activeMapFrameBox(viewportPt: lastViewportPt)
         let pts = store.growRoadDraftPts.compactMap { p -> CGPoint? in
             guard p.count >= 2 else { return nil }
             return renderer.mapMetersToScreen(wx: p[0], wy: p[1], mapWidth: s.width ?? 600, mapHeight: s.height ?? 600, camera: camera)
         }
         if pts.count >= 2 {
-            ctx.addPolyline(pts, widthPt: 3.0, color: pal.accent, closed: false, layer: .overlay)
+            ctx.addPolyline(pts, widthPt: 3.0, color: pal.accent, closed: false, clipPt: frameClip, layer: .overlay)
         }
-        for pt in pts {
-            ctx.addRect(CGRect(x: pt.x - 4, y: pt.y - 4, width: 8, height: 8), radiusPt: 4, fill: SIMD4(1, 1, 1, 1), border: pal.accent, borderWidthPt: 1.5, layer: .overlay)
+        for pt in pts where frameClip.contains(pt) {
+            ctx.addRect(CGRect(x: pt.x - 4, y: pt.y - 4, width: 8, height: 8), radiusPt: 4, fill: SIMD4(1, 1, 1, 1), border: pal.accent, borderWidthPt: 1.5, clipPt: frameClip, layer: .overlay)
         }
     }
 
@@ -382,10 +403,13 @@ extension StoryKitSceneController {
     private func drawPlaceCardPopoverIfNeeded(ctx: RenderContext, input: ZeroKitFrameInput) {
         guard store.module == .world, let card = store.activePlaceCard, let renderer = store.metalRenderer else { return }
         let pal = ctx.palette
+        let frameClip = activeMapFrameBox(viewportPt: input.viewportPt)
         let anchor = renderer.worldGridToScreen(gx: card.x, gy: card.y, camera: camera)
 
-        // City selection ring on map
-        ctx.addRect(CGRect(x: anchor.x - 9, y: anchor.y - 9, width: 18, height: 18), radiusPt: 9, fill: SIMD4(pal.accent.x, pal.accent.y, pal.accent.z, 0.20), border: pal.accent, borderWidthPt: 2.0, layer: .overlay)
+        // City selection ring on map (strictly clipped inside frameBox)
+        if frameClip.contains(anchor) {
+            ctx.addRect(CGRect(x: anchor.x - 9, y: anchor.y - 9, width: 18, height: 18), radiusPt: 9, fill: SIMD4(pal.accent.x, pal.accent.y, pal.accent.z, 0.20), border: pal.accent, borderWidthPt: 2.0, clipPt: frameClip, layer: .overlay)
+        }
 
         let cardW: CGFloat = 236
         let cardH: CGFloat = 136
@@ -410,7 +434,7 @@ extension StoryKitSceneController {
         ButtonAtom.draw(into: ctx, id: "pc.delete", title: "", symbol: "trash", variant: .secondary, rectPt: CGRect(x: rect.maxX - 40, y: rect.maxY - 40, width: 28, height: 28), isHovered: input.hoveredID == "pc.delete", isPressed: input.pressedID == "pc.delete", clipPt: rect, layer: .overlay, zOrder: 360)
     }
 
-    // MARK: - Bottom-Right Hover Probe HUD
+    // MARK: - Top-Right Hover Probe HUD (Cartographer placement: clears bottom-right scalebar & compass)
 
     private func drawHoverProbeHUD(ctx: RenderContext, input: ZeroKitFrameInput) {
         guard !store.isActive3DMode else { return }
@@ -418,13 +442,22 @@ extension StoryKitSceneController {
         guard let probe, (!probe.title.isEmpty || !probe.rows.isEmpty) else { return }
 
         let pal = ctx.palette
+        let frameBox = activeMapFrameBox(viewportPt: input.viewportPt)
         let rightW = CGFloat(max(libraryWidthSpring.value, pluginsWidthSpring.value))
         let rows = probe.rows.prefix(7)
         let cardW: CGFloat = 210
         let cardH: CGFloat = 34 + CGFloat(rows.count) * 18
+        let anchorRight = frameBox.width > cardW + 40 ? (frameBox.maxX - 16) : (input.viewportPt.width - rightW - 16)
+        let anchorTop: CGFloat = {
+            if frameBox.height > cardH + 40 {
+                // Settlement puts compass in top-right; tuck probe cleanly below it
+                return frameBox.minY + (store.module == .settlement ? 104 : 16)
+            }
+            return 112
+        }()
         let rect = CGRect(
-            x: input.viewportPt.width - rightW - cardW - 16,
-            y: input.viewportPt.height - cardH - 16,
+            x: max(16, anchorRight - cardW),
+            y: anchorTop,
             width: cardW,
             height: cardH
         )
@@ -594,9 +627,11 @@ extension StoryKitSceneController {
             if store.aerialOptions.showLabels, let cities = store.worldSummary?.cities {
                 var placed: [CGRect] = []
                 let sorted = cities.sorted { ($0.kind == "capital" ? 1 : 0) > ($1.kind == "capital" ? 1 : 0) }
+                let baseStem = max(0.65, min(3.0, orbitCamera.distance * 0.022))
                 for city in sorted.prefix(18) {
-                    let wp = ar.worldPositionForGrid(gx: city.x, gy: city.y, elevKm: 0.8, exaggeration: store.aerialOptions.exaggeration)
-                    let topWp = wp + SIMD3<Float>(0, city.kind == "capital" ? 3.8 : 2.2, 0)
+                    let elevKm = ar.sampleElevationKm(gx: city.x, gy: city.y)
+                    let wp = ar.worldPositionForGrid(gx: city.x, gy: city.y, elevKm: elevKm, exaggeration: store.aerialOptions.exaggeration)
+                    let topWp = wp + SIMD3<Float>(0, baseStem * (city.kind == "capital" ? 1.45 : 1.0), 0)
                     guard let pBase = orbitCamera.project(wp, viewportPt: input.viewportPt),
                           let pTop = orbitCamera.project(topWp, viewportPt: input.viewportPt) else { continue }
                     let label = (city.kind == "capital" ? "★ " : "") + (store.language == "zh" ? (city.zh ?? city.name) : city.name)
@@ -609,19 +644,21 @@ extension StoryKitSceneController {
                     let isCap = (city.kind == "capital")
                     let pinCol: SIMD4<Float> = isCap ? SIMD4<Float>(1.0, 0.78, 0.34, 0.92) : SIMD4<Float>(0.90, 0.94, 1.0, 0.78)
                     ctx.addPolyline([pBase, CGPoint(x: pTop.x, y: pill.maxY)], widthPt: 1.0, color: pinCol, closed: false, clipPt: safeCanvas, layer: .overlay)
+                    ctx.addRect(CGRect(x: pBase.x - 2.0, y: pBase.y - 2.0, width: 4.0, height: 4.0), radiusPt: 2.0, fill: pinCol, clipPt: safeCanvas, layer: .overlay)
                     ctx.addRect(pill, radiusPt: 9.5, fill: SIMD4<Float>(0.08, 0.09, 0.12, 0.80), border: pinCol, borderWidthPt: 0.7, clipPt: safeCanvas, layer: .overlay)
                     ctx.drawText(label, xPt: Float(pill.minX + 7), yPt: Float(pill.minY + 3.5), role: .semibold, sizePt: 10.5, color: SIMD4<Float>(0.96, 0.97, 0.99, 1.0), maxWidthPt: tw - 12, clipPt: pill, layer: .overlay)
                 }
             }
 
-            // Compact top-right Aerial 3D telemetry badge
-            let cardW: CGFloat = 216
+            // Compact bottom-right Aerial 3D telemetry badge (zero collision with top-center mode pill)
+            let totalMin = Int(round(store.aerialOptions.timeOfDay * 60.0)) % (24 * 60)
+            let treeK = Double(ar.treeInstanceCount) / 1000.0
+            let stats = String(format: "%d cities · %d bldgs · %.1fk trees · %02d:%02d", ar.cityCount, ar.miniInstanceCount, treeK, totalMin / 60, totalMin % 60)
+            let cardW: CGFloat = max(236, ctx.measureWidth(stats, role: .mono, sizePt: 10.5) + 22)
             let cardH: CGFloat = 46
-            let rect = CGRect(x: input.viewportPt.width - rightW - cardW - 14, y: 66, width: cardW, height: cardH)
+            let rect = CGRect(x: input.viewportPt.width - rightW - cardW - 14, y: input.viewportPt.height - cardH - 14, width: cardW, height: cardH)
             ctx.addSoftShadow(rect, radiusPt: 12, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, 0.28), layer: .glassChrome)
             ctx.addLiquidGlass(rect, radiusPt: 12, tint: pal.glassTint, border: pal.glassBorder, borderWidthPt: 0.7, layer: .glassChrome)
-            let totalMin = Int(round(store.aerialOptions.timeOfDay * 60.0)) % (24 * 60)
-            let stats = String(format: "%d cities · %d minis · %02d:%02d", ar.cityCount, ar.miniInstanceCount, totalMin / 60, totalMin % 60)
             ctx.drawText(stats, xPt: Float(rect.minX + 10), yPt: Float(rect.minY + 8), role: .mono, sizePt: 10.5, color: pal.textPrimary, clipPt: rect, layer: .glassChrome)
             ctx.drawText(store.localized("拖拽旋转 · 双指平移 · 双击飞近", "Drag Orbit · Scroll Pan · Dbl-Click Fly", "ドラッグ回転・ダブルクリック飛行"), xPt: Float(rect.minX + 10), yPt: Float(rect.minY + 26), role: .regular, sizePt: 9.5, color: pal.textSecondary, maxWidthPt: cardW - 20, clipPt: rect, layer: .glassChrome)
         } else if store.module == .world && store.worldCanvasMode == .holo,

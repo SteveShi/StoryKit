@@ -26,7 +26,7 @@ public final class StoryKitStore: ObservableObject {
 
     // Module & Global State
     public var module: StoryKitModule = .world
-    public var pipelineMode: WorldRenderPipelineMode = .metalHybrid
+    public var pipelineMode: WorldRenderPipelineMode = .pureVector
     public var worldSource: WorldSourceMode = .random
     public var activePresetID: String = "continent"
     public var language: String
@@ -128,8 +128,53 @@ public final class StoryKitStore: ObservableObject {
 
     private var activeTask: Task<Void, Never>?
     private var vectorTask: Task<Void, Never>?
+    private var viewportChromeTask: Task<Void, Never>?
+    private var viewportDetailTask: Task<Void, Never>?
+    private var viewportIdleReclaimTask: Task<Void, Never>?
+    private struct PendingViewportOverlayRequest {
+        var vectorEpoch: UInt64
+        var moduleName: String
+        var styleId: String
+        var optsJSON: String
+        var viewW: Double
+        var viewH: Double
+        var dpr: Double
+        var ox: Double
+        var oy: Double
+        var k: Double
+        var camOriginWorldPt: CGPoint
+        var camZoom: Float
+        var boxX: Double
+        var boxY: Double
+        var boxW: Double
+        var boxH: Double
+        var ornaments: Bool
+    }
+    private var pendingOverlayReq: PendingViewportOverlayRequest?
     private var generationToken: UInt64 = 0
     internal var earthPrepared = false
+    public var lastBackingScale: Double = 2.0
+
+    private struct Dynamic2DViewportKey: Equatable {
+        var vectorEpoch: UInt64
+        var module: StoryKitModule
+        var styleId: String
+        var viewW: Int
+        var viewH: Int
+        var dprQ: Int
+        var oxQ: Int
+        var oyQ: Int
+        var zoomQ: Int
+        var boxX: Int
+        var boxY: Int
+        var boxW: Int
+        var boxH: Int
+        var ornaments: Bool
+        var skipBaseFills: Bool
+    }
+    private var lastChromeKey: Dynamic2DViewportKey?
+    private var lastDetailKey: Dynamic2DViewportKey?
+    private var lastDetailZoom: Float = 0
 
     public init() {
         let defaults = UserDefaults.standard
@@ -204,12 +249,205 @@ public final class StoryKitStore: ObservableObject {
             )
         }
         guard let renderer = metalRenderer else { return 0 }
+        lastBackingScale = Double(max(1.0, min(2.0, pass.scale)))
+        let innerRect = sceneController.stageInnerRect(viewportPt: viewportPt)
         return renderer.encodePreGlass(
             pass: pass,
             camera: sceneController.camera,
             viewportPt: viewportPt,
+            stageInnerRect: innerRect,
             isLightMode: isLightMode
         )
+    }
+
+    /// Reactively updates Cartographer-parity dynamic 2D overlays (clamped progressive labels +
+    /// live dynamic scalebar/graduation chrome + high-DPI viewport-culled vector detail LOD)
+    /// whenever the 2D camera, viewport size, or active map epoch changes.
+    public func scheduleDynamic2DRefreshIfNeeded(
+        camera: CanvasCamera,
+        viewportPt: CGSize,
+        stageInnerRect: CGRect
+    ) {
+        guard !isActive3DMode,
+              let renderer = metalRenderer,
+              renderer.vectorTexture != nil,
+              !renderer.hideVectorOverlay,
+              renderer.editorThematicMode == 0,
+              viewportPt.width > 120,
+              viewportPt.height > 120,
+              stageInnerRect.width > 80,
+              stageInnerRect.height > 80 else {
+            return
+        }
+
+        let frameBox = renderer.computeFrameBox(camera: camera, stageInnerRect: stageInnerRect)
+        guard frameBox.width > 40, frameBox.height > 40 else { return }
+
+        let dpr = max(1.0, min(2.0, lastBackingScale))
+        let styleId: String
+        let ornaments: Bool
+        let optsJSON: String
+        switch module {
+        case .world:
+            styleId = atlasStyle
+            ornaments = atlasOpts.ornaments
+            optsJSON = "{}"
+        case .settlement:
+            styleId = settleTheme
+            ornaments = settleOpts.ornaments
+            optsJSON = (try? String(data: JSONEncoder().encode(settleOpts), encoding: .utf8)) ?? "{}"
+        case .grow:
+            styleId = growTheme
+            ornaments = true
+            optsJSON = "{}"
+        }
+        let skipBaseFills = (module == .world && pipelineMode == .metalHybrid)
+        let ox = -Double(camera.originWorldPt.x) * Double(camera.zoom)
+        let oy = -Double(camera.originWorldPt.y) * Double(camera.zoom)
+        let k = Double(camera.zoom)
+
+        let key = Dynamic2DViewportKey(
+            vectorEpoch: renderer.vectorEpoch,
+            module: module,
+            styleId: styleId,
+            viewW: Int(viewportPt.width.rounded()),
+            viewH: Int(viewportPt.height.rounded()),
+            dprQ: Int((dpr * 100).rounded()),
+            oxQ: Int((ox * 2).rounded()),
+            oyQ: Int((oy * 2).rounded()),
+            zoomQ: Int((k * 200).rounded()),
+            boxX: Int(frameBox.minX.rounded()),
+            boxY: Int(frameBox.minY.rounded()),
+            boxW: Int(frameBox.width.rounded()),
+            boxH: Int(frameBox.height.rounded()),
+            ornaments: ornaments,
+            skipBaseFills: skipBaseFills
+        )
+
+        // 1. Single-flight coalesced live labels + chrome (0 ms debounce, ZERO starvation during drag/zoom!)
+        if lastChromeKey != key {
+            lastChromeKey = key
+            pendingOverlayReq = PendingViewportOverlayRequest(
+                vectorEpoch: renderer.vectorEpoch,
+                moduleName: module.rawValue,
+                styleId: styleId,
+                optsJSON: optsJSON,
+                viewW: Double(viewportPt.width),
+                viewH: Double(viewportPt.height),
+                dpr: dpr,
+                ox: ox,
+                oy: oy,
+                k: k,
+                camOriginWorldPt: camera.originWorldPt,
+                camZoom: camera.zoom,
+                boxX: Double(frameBox.minX),
+                boxY: Double(frameBox.minY),
+                boxW: Double(frameBox.width),
+                boxH: Double(frameBox.height),
+                ornaments: ornaments
+            )
+
+            if viewportChromeTask == nil {
+                viewportChromeTask = Task { [weak self] in
+                    while let self, let req = self.pendingOverlayReq {
+                        self.pendingOverlayReq = nil
+                        do {
+                            let packet = try await self.kernel.renderViewportLabelsAndChrome(
+                                module: req.moduleName,
+                                styleId: req.styleId,
+                                optsJSON: req.optsJSON,
+                                viewW: req.viewW,
+                                viewH: req.viewH,
+                                dpr: req.dpr,
+                                ox: req.ox,
+                                oy: req.oy,
+                                k: req.k,
+                                boxX: req.boxX,
+                                boxY: req.boxY,
+                                boxW: req.boxW,
+                                boxH: req.boxH,
+                                ornaments: req.ornaments
+                            )
+                            if self.metalRenderer?.vectorEpoch == req.vectorEpoch {
+                                self.metalRenderer?.uploadChromeLabelsOverlay(
+                                    packet: packet,
+                                    cameraOriginWorldPt: req.camOriginWorldPt,
+                                    cameraZoom: req.camZoom
+                                )
+                                self.requestRedraw()
+                            }
+                        } catch {
+                            // Stale DisplayList during fast module switch — ignored safely
+                        }
+                    }
+                    self?.viewportChromeTask = nil
+                    self?.scheduleIdleMemoryReclaim()
+                }
+            }
+        }
+
+        // 2. High-DPI viewport-culled vector detail LOD (settles 140 ms after gesture like Cartographer SETTLE = 150 ms,
+        // keeping the serial kernel queue 100% dedicated to live 60-120 Hz labels & scalebar during active drag/zoom!)
+        let needDetail = (k * dpr) > (renderer.baseRasterScale * 1.05)
+        if !needDetail {
+            viewportDetailTask?.cancel()
+            lastDetailKey = nil
+            lastDetailZoom = 0
+            if renderer.detailOverlayTexture != nil {
+                renderer.clearDetailOverlay()
+            }
+            return
+        }
+
+        if lastDetailKey != key {
+            lastDetailKey = key
+            lastDetailZoom = camera.zoom
+            viewportDetailTask?.cancel()
+
+            let epoch = renderer.vectorEpoch
+            let modName = module.rawValue
+            let z = CGFloat(max(0.05, camera.zoom))
+            let worldX0 = camera.originWorldPt.x + frameBox.minX / z
+            let worldY0 = camera.originWorldPt.y + frameBox.minY / z
+            let worldRect = CGRect(x: worldX0, y: worldY0, width: frameBox.width / z, height: frameBox.height / z)
+            let detailOx = -Double(worldX0) * k
+            let detailOy = -Double(worldY0) * k
+            let bw = Double(frameBox.width)
+            let bh = Double(frameBox.height)
+            let bakedZoom = camera.zoom
+            let delayNs: UInt64 = (renderer.detailOverlayTexture == nil) ? 20_000_000 : 140_000_000
+
+            viewportDetailTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: delayNs)
+                guard let self, !Task.isCancelled else { return }
+                do {
+                    let packet = try await self.kernel.renderViewportDetail(
+                        module: modName,
+                        boxW: bw,
+                        boxH: bh,
+                        dpr: dpr,
+                        ox: detailOx,
+                        oy: detailOy,
+                        k: k,
+                        skipBaseFills: skipBaseFills
+                    )
+                    guard !Task.isCancelled, self.metalRenderer?.vectorEpoch == epoch else { return }
+                    self.metalRenderer?.uploadDetailOverlay(packet: packet, worldRect: worldRect, zoom: bakedZoom)
+                    self.requestRedraw()
+                } catch {
+                    // Ignored safely if map regenerated mid-render
+                }
+            }
+        }
+    }
+
+    private func scheduleIdleMemoryReclaim() {
+        viewportIdleReclaimTask?.cancel()
+        viewportIdleReclaimTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard let self, !Task.isCancelled, self.viewportChromeTask == nil else { return }
+            await self.kernel.reclaimIdleMemory()
+        }
     }
 
     public func applyUserDefaultsToParams() {
@@ -918,7 +1156,14 @@ public final class StoryKitStore: ObservableObject {
 
     // MARK: - Synchronous Headless Driver (for --agent-inspect multi-mode verification)
 
-    public func runHeadlessBootstrapSync(modeArg: String = "world") {
+    public func runHeadlessBootstrapSync(
+        modeArg: String = "world",
+        zoomMul: Double = 1.0,
+        viewportPt: CGSize = CGSize(width: 1280, height: 800),
+        scale: Double = 2.0,
+        sceneController: StoryKitSceneController? = nil
+    ) {
+        self.lastBackingScale = max(1.0, min(2.0, scale))
         let sem = DispatchSemaphore(value: 0)
         Task {
             do {
@@ -936,6 +1181,11 @@ public final class StoryKitStore: ObservableObject {
                     let snap = try await kernel.generateWorld(params: self.worldParams)
                     self.worldSummary = snap.summary
                     self.lastWorldFields = snap.fields
+                    self.worldAreas = snap.summary.areas ?? []
+                    if modeArg == "world_areas" {
+                        self.selectedAreaId = self.worldAreas.first?.id
+                        self.worldProbe = try? await kernel.probeWorld(gx: Double(snap.summary.W) * 0.52, gy: Double(snap.summary.H) * 0.48)
+                    }
                     if let styleObj = cat.atlasStyles.first(where: { $0.id == self.atlasStyle }) {
                         self.metalRenderer?.setStyle(id: self.atlasStyle, paperRGB: styleObj.paperRGB)
                     }
@@ -944,18 +1194,38 @@ public final class StoryKitStore: ObservableObject {
                     let packet = try await kernel.rasterizeWorldVector(styleId: self.atlasStyle, opts: self.atlasOpts, scale: 2, maxDimensionPx: 2048, skipBaseMapFills: true)
                     self.metalRenderer?.uploadVectorOverlay(packet: packet)
 
-                case "aerial", "aerial_dusk", "aerial_night", "aerial_mono":
+                case "aerial", "aerial_dusk", "aerial_night", "aerial_mono", "aerial_closeup":
                     self.module = .world
                     self.worldCanvasMode = .aerial
-                    if modeArg == "aerial_dusk" { self.aerialOptions.timeOfDay = 18.2 }
+                    if modeArg == "aerial_dusk" { self.aerialOptions.timeOfDay = 17.55 }
                     else if modeArg == "aerial_night" { self.aerialOptions.timeOfDay = 22.0 }
                     else if modeArg == "aerial_mono" { self.aerialOptions.look = .mono }
                     self.worldParams.width = 512
                     let snap = try await kernel.generateWorld(params: self.worldParams)
                     self.worldSummary = snap.summary
                     self.lastWorldFields = snap.fields
-                    self.aerialRenderer?.upload(fields: snap.fields, summary: snap.summary)
-                    self.pendingReset3DCamera = true
+                    self.worldAreas = snap.summary.areas ?? []
+                    let bundle = try await kernel.buildAerialBundle()
+                    self.aerialRenderer?.upload(fields: snap.fields, summary: snap.summary, bundle: bundle)
+                    if modeArg == "aerial_closeup" || zoomMul > 1.01, let sc = sceneController {
+                        let z = max(1.5, zoomMul > 1.01 ? zoomMul : 4.2)
+                        // Focus near the largest capital or center mountain/coast for dramatic close-up verification
+                        let focusCity = bundle.meta.cities.first(where: { $0.kind == "capital" }) ?? bundle.meta.cities.first
+                        let fx: Float = focusCity != nil ? ((Float(focusCity!.x) / Float(max(1, snap.summary.W - 1)) - 0.5) * 100.0) : 0.0
+                        let fz: Float = focusCity != nil ? ((Float(focusCity!.y) / Float(max(1, snap.summary.H - 1)) - 0.5) * (100.0 * Float(snap.summary.H) / Float(snap.summary.W))) : 0.0
+                        sc.orbitCamera.reset(
+                            target: SIMD3<Float>(fx, 0.4, fz),
+                            azimuth: 0.42,
+                            elevation: 0.42,
+                            distance: Float(78.0 / z),
+                            minDist: 4.5,
+                            maxDist: 260.0,
+                            animated: false
+                        )
+                        self.pendingReset3DCamera = false
+                    } else {
+                        self.pendingReset3DCamera = true
+                    }
 
                 case "holo", "holo_crimson", "holo_phosphor", "holo_arctic":
                     self.module = .world
@@ -967,6 +1237,11 @@ public final class StoryKitStore: ObservableObject {
                     let snap = try await kernel.generateWorld(params: self.worldParams)
                     self.worldSummary = snap.summary
                     self.lastWorldFields = snap.fields
+                    self.worldAreas = snap.summary.areas ?? []
+                    if modeArg == "world_areas" {
+                        self.selectedAreaId = self.worldAreas.first?.id
+                        self.worldProbe = try? await kernel.probeWorld(gx: Double(snap.summary.W) * 0.52, gy: Double(snap.summary.H) * 0.48)
+                    }
                     let hf = try await kernel.buildHoloFields()
                     self.holoRenderer?.upload(fields: hf)
                     self.pendingReset3DCamera = true
@@ -1010,12 +1285,22 @@ public final class StoryKitStore: ObservableObject {
                 default:
                     self.module = .world
                     if modeArg == "world_nature" { self.worldTab = .nature }
+                    else if modeArg == "world_areas" {
+                        self.worldTab = .nature
+                        self.worldCanvasMode = .areas
+                    }
                     else if modeArg == "world_human" { self.worldTab = .human }
                     else if modeArg == "world_appearance" { self.worldTab = .appearance }
+                    else if modeArg == "world_vector" { self.pipelineMode = .pureVector }
                     self.worldParams.width = 512
                     let snap = try await kernel.generateWorld(params: self.worldParams)
                     self.worldSummary = snap.summary
                     self.lastWorldFields = snap.fields
+                    self.worldAreas = snap.summary.areas ?? []
+                    if modeArg == "world_areas" {
+                        self.selectedAreaId = self.worldAreas.first?.id
+                        self.worldProbe = try? await kernel.probeWorld(gx: Double(snap.summary.W) * 0.52, gy: Double(snap.summary.H) * 0.48)
+                    }
                     if let styleObj = cat.atlasStyles.first(where: { $0.id == self.atlasStyle }) {
                         self.metalRenderer?.setStyle(id: self.atlasStyle, paperRGB: styleObj.paperRGB)
                     }
@@ -1024,7 +1309,79 @@ public final class StoryKitStore: ObservableObject {
                     let packet = try await kernel.rasterizeWorldVector(styleId: self.atlasStyle, opts: self.atlasOpts, scale: 2, maxDimensionPx: 2048, skipBaseMapFills: self.pipelineMode == .metalHybrid)
                     self.metalRenderer?.uploadVectorOverlay(packet: packet)
                 }
-                self.pendingFitToSheet = true
+
+                // Synchronously render dynamic 2D labels, chrome (live scalebar/ticks), and zoomed LOD detail for headless inspection
+                if !self.isActive3DMode, let sc = sceneController, let renderer = self.metalRenderer {
+                    sc.fitMapToViewport(viewportPt: viewportPt, animated: false)
+                    let innerRect = sc.stageInnerRect(viewportPt: viewportPt)
+                    if zoomMul > 1.01 {
+                        sc.camera.zoom(by: Float(zoomMul), aroundScreenPt: CGPoint(x: innerRect.midX, y: innerRect.midY))
+                    }
+                    self.pendingFitToSheet = false
+                    let frameBox = renderer.computeFrameBox(camera: sc.camera, stageInnerRect: innerRect)
+                    let dpr = self.lastBackingScale
+                    let k = Double(sc.camera.zoom)
+                    let ox = -Double(sc.camera.originWorldPt.x) * k
+                    let oy = -Double(sc.camera.originWorldPt.y) * k
+                    let styleId: String
+                    let ornaments: Bool
+                    let optsJSON: String
+                    switch self.module {
+                    case .world:
+                        styleId = self.atlasStyle
+                        ornaments = self.atlasOpts.ornaments
+                        optsJSON = "{}"
+                    case .settlement:
+                        styleId = self.settleTheme
+                        ornaments = self.settleOpts.ornaments
+                        optsJSON = (try? String(data: JSONEncoder().encode(self.settleOpts), encoding: .utf8)) ?? "{}"
+                    case .grow:
+                        styleId = self.growTheme
+                        ornaments = true
+                        optsJSON = "{}"
+                    }
+                    let chromePacket = try await kernel.renderViewportLabelsAndChrome(
+                        module: self.module.rawValue,
+                        styleId: styleId,
+                        optsJSON: optsJSON,
+                        viewW: Double(viewportPt.width),
+                        viewH: Double(viewportPt.height),
+                        dpr: dpr,
+                        ox: ox,
+                        oy: oy,
+                        k: k,
+                        boxX: Double(frameBox.minX),
+                        boxY: Double(frameBox.minY),
+                        boxW: Double(frameBox.width),
+                        boxH: Double(frameBox.height),
+                        ornaments: ornaments
+                    )
+                    renderer.uploadChromeLabelsOverlay(
+                        packet: chromePacket,
+                        cameraOriginWorldPt: sc.camera.originWorldPt,
+                        cameraZoom: sc.camera.zoom
+                    )
+
+                    if (k * dpr) > (renderer.baseRasterScale * 1.05) {
+                        let z = CGFloat(max(0.05, sc.camera.zoom))
+                        let worldX0 = sc.camera.originWorldPt.x + frameBox.minX / z
+                        let worldY0 = sc.camera.originWorldPt.y + frameBox.minY / z
+                        let worldRect = CGRect(x: worldX0, y: worldY0, width: frameBox.width / z, height: frameBox.height / z)
+                        let detailPacket = try await kernel.renderViewportDetail(
+                            module: self.module.rawValue,
+                            boxW: Double(frameBox.width),
+                            boxH: Double(frameBox.height),
+                            dpr: dpr,
+                            ox: -Double(worldX0) * k,
+                            oy: -Double(worldY0) * k,
+                            k: k,
+                            skipBaseFills: (self.module == .world && self.pipelineMode == .metalHybrid)
+                        )
+                        renderer.uploadDetailOverlay(packet: detailPacket, worldRect: worldRect, zoom: sc.camera.zoom)
+                    }
+                } else {
+                    self.pendingFitToSheet = true
+                }
                 self.isBusy = false
                 self.statusText = ""
             } catch {
@@ -1178,11 +1535,11 @@ public final class StoryKitStore: ObservableObject {
                 let packet: RasterizedMapPacket
                 switch currentMod {
                 case .world:
-                    packet = try await kernel.rasterizeWorldVector(styleId: style, opts: aOpts, scale: 2, maxDimensionPx: 3200, skipBaseMapFills: false)
+                    packet = try await kernel.rasterizeWorldVector(styleId: style, opts: aOpts, scale: 2, maxDimensionPx: 3200, skipBaseMapFills: false, viewerMode: false)
                 case .settlement:
-                    packet = try await kernel.rasterizeSettlementVector(styleId: sTheme, opts: sOpts, maxDimensionPx: 3200)
+                    packet = try await kernel.rasterizeSettlementVector(styleId: sTheme, opts: sOpts, maxDimensionPx: 3200, viewerMode: false)
                 case .grow:
-                    packet = try await kernel.rasterizeGrowVector(styleId: gTheme, maxDimensionPx: 3200)
+                    packet = try await kernel.rasterizeGrowVector(styleId: gTheme, maxDimensionPx: 3200, viewerMode: false)
                 }
                 let pngData: Data? = await Task.detached(priority: .userInitiated) {
                     guard let cgImage = VectorDisplayListRasterizer.makeCGImage(from: packet.raster) else { return nil }

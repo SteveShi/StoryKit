@@ -329,12 +329,15 @@ public final class HoloMetalRenderer {
         rpd.depthAttachment.storeAction = .dontCare
         rpd.depthAttachment.clearDepth = 1.0
 
+        let vpW = max(1, min(target.width, pass.viewportPx.x))
+        let vpH = max(1, min(target.height, pass.viewportPx.y))
         guard let enc = pass.commandBuffer.makeRenderCommandEncoder(descriptor: rpd) else { return 0 }
         enc.setViewport(MTLViewport(
             originX: 0, originY: 0,
-            width: Double(target.width), height: Double(target.height),
+            width: Double(vpW), height: Double(vpH),
             znear: 0.0, zfar: 1.0
         ))
+        enc.setScissorRect(MTLScissorRect(x: 0, y: 0, width: vpW, height: vpH))
 
         var uniforms = HoloUniforms(
             viewProj: camera.viewProjectionMatrix(viewportPt: viewportPt),
