@@ -17,7 +17,11 @@ public final class StoryKitStore: ObservableObject {
     public let kernel = CartographerKernel()
     public let library = NativeLibraryStore()
     public private(set) var metalRenderer: MapMetalRenderer?
+    public private(set) var holoRenderer: HoloMetalRenderer?
+    public private(set) var town3DRenderer: Town3DMetalRenderer?
     public weak var canvasView: ZeroKitCanvasView?
+    public var pendingReset3DCamera: Bool = false
+    internal var threeDTask: Task<Void, Never>?
 
     // Module & Global State
     public var module: StoryKitModule = .world
@@ -35,6 +39,7 @@ public final class StoryKitStore: ObservableObject {
     // World State + Live Terrain Sculpting & P1.5 Interactive Tools
     public var worldTab: WorldInspectorTab = .terrain
     public var worldCanvasMode: WorldCanvasMode = .paper
+    public var holoOptions = HoloOptionsModel()
     public var worldBrushTool: WorldBrushTool = .pan
     public var editorBaseView: EditorBaseView = .auto
     public var showEditNames: Bool = true
@@ -71,8 +76,10 @@ public final class StoryKitStore: ObservableObject {
     public internal(set) var terrainEditDelta: [Float] = []
     public internal(set) var hasTerrainEdits: Bool = false
 
-    // Settlement State & P1.5 Timeline / Regions / Probe
+    // Settlement State & P1.5 Timeline / Regions / Probe + P2 Town3D
     public var settlementTab: SettlementInspectorTab = .generate
+    public var settlementCanvasMode: SettlementCanvasMode = .map
+    public var town3DOptions = Town3DOptionsModel()
     public var settlementParams = SettlementParamsModel()
     public var settleTheme: String = "parchment"
     public var settleOpts = SettlementOptsModel()
@@ -139,15 +146,56 @@ public final class StoryKitStore: ObservableObject {
         }
     }
 
+    public var isActive3DMode: Bool {
+        (module == .world && worldCanvasMode == .holo) ||
+        (module == .settlement && settlementCanvasMode == .town3d)
+    }
+
     public func attachMetal(device: MTLDevice, canvas: ZeroKitCanvasView?, autoBoot: Bool = true) {
         self.canvasView = canvas
         if metalRenderer == nil {
             metalRenderer = try? MapMetalRenderer(device: device)
             applyPreferencesToRenderer()
         }
+        if holoRenderer == nil {
+            holoRenderer = try? HoloMetalRenderer(device: device)
+        }
+        if town3DRenderer == nil {
+            town3DRenderer = try? Town3DMetalRenderer(device: device)
+        }
         if autoBoot && catalog == nil && activeTask == nil {
             startInitialBoot()
         }
+    }
+
+    public func encodePreGlass(pass: CompositorPassContext, sceneController: StoryKitSceneController, viewportPt: CGSize) -> Int {
+        if module == .world && worldCanvasMode == .holo, let hr = holoRenderer, hr.hasData {
+            return hr.encodePreGlass(
+                pass: pass,
+                camera: sceneController.orbitCamera,
+                viewportPt: viewportPt,
+                options: holoOptions,
+                time: sceneController.elapsed3DTime
+            )
+        }
+        if module == .settlement && settlementCanvasMode == .town3d, let tr = town3DRenderer, tr.hasData {
+            let pop = settlementHistory != nil ? timelinePop : (settlementSummary?.population ?? settlementParams.population)
+            return tr.encodePreGlass(
+                pass: pass,
+                camera: sceneController.orbitCamera,
+                viewportPt: viewportPt,
+                options: town3DOptions,
+                currentPopulation: pop,
+                time: sceneController.elapsed3DTime
+            )
+        }
+        guard let renderer = metalRenderer else { return 0 }
+        return renderer.encodePreGlass(
+            pass: pass,
+            camera: sceneController.camera,
+            viewportPt: viewportPt,
+            isLightMode: isLightMode
+        )
     }
 
     public func applyUserDefaultsToParams() {
@@ -239,6 +287,7 @@ public final class StoryKitStore: ObservableObject {
 
         switch newModule {
         case .world:
+            town3DRenderer?.releaseTransientGPUResources()
             metalRenderer?.useHybridMetalTerrain = (pipelineMode == .metalHybrid)
             if worldSummary == nil {
                 regenerateWorld()
@@ -247,16 +296,21 @@ public final class StoryKitStore: ObservableObject {
                     metalRenderer?.uploadWorldFields(fields)
                 }
                 rebuildWorldVectorOverlay()
+                if worldCanvasMode == .holo { rebuildHolo3D() }
             }
         case .settlement:
+            holoRenderer?.releaseTransientGPUResources()
             metalRenderer?.clearTerrainForNonWorld()
             metalRenderer?.useHybridMetalTerrain = false
             if settlementSummary == nil {
                 regenerateSettlement()
             } else {
                 rebuildSettlementVectorOverlay()
+                if settlementCanvasMode == .town3d { rebuildTown3D() }
             }
         case .grow:
+            holoRenderer?.releaseTransientGPUResources()
+            town3DRenderer?.releaseTransientGPUResources()
             metalRenderer?.clearTerrainForNonWorld()
             metalRenderer?.useHybridMetalTerrain = false
             if growSummary == nil {
@@ -567,6 +621,9 @@ public final class StoryKitStore: ObservableObject {
         self.isBusy = false
         self.statusText = ""
         self.errorText = nil
+        if self.worldCanvasMode == .holo {
+            self.rebuildHolo3D()
+        }
         self.requestRedraw()
     }
 
@@ -635,6 +692,9 @@ public final class StoryKitStore: ObservableObject {
                 self.isBusy = false
                 self.statusText = ""
                 self.errorText = nil
+                if self.settlementCanvasMode == .town3d {
+                    self.rebuildTown3D()
+                }
                 self.requestRedraw()
             } catch {
                 guard self.generationToken == token else { return }
@@ -667,6 +727,9 @@ public final class StoryKitStore: ObservableObject {
                 self.isBusy = false
                 self.statusText = ""
                 self.errorText = nil
+                if self.settlementCanvasMode == .town3d {
+                    self.rebuildTown3D(groundOnly: true)
+                }
                 self.requestRedraw()
             } catch {
                 guard self.generationToken == token else { return }
@@ -861,6 +924,37 @@ public final class StoryKitStore: ObservableObject {
                     self.metalRenderer?.uploadWorldFields(snap.fields)
                     let packet = try await kernel.rasterizeWorldVector(styleId: self.atlasStyle, opts: self.atlasOpts, scale: 2, maxDimensionPx: 2048, skipBaseMapFills: true)
                     self.metalRenderer?.uploadVectorOverlay(packet: packet)
+
+                case "holo", "holo_crimson", "holo_phosphor", "holo_arctic":
+                    self.module = .world
+                    self.worldCanvasMode = .holo
+                    if modeArg == "holo_crimson" { self.holoOptions.palette = .crimson }
+                    else if modeArg == "holo_phosphor" { self.holoOptions.palette = .phosphor }
+                    else if modeArg == "holo_arctic" { self.holoOptions.palette = .arctic }
+                    self.worldParams.width = 512
+                    let snap = try await kernel.generateWorld(params: self.worldParams)
+                    self.worldSummary = snap.summary
+                    self.lastWorldFields = snap.fields
+                    let hf = try await kernel.buildHoloFields()
+                    self.holoRenderer?.upload(fields: hf)
+                    self.pendingReset3DCamera = true
+
+                case "town3d", "town3d_painted", "town3d_line", "town3d_night":
+                    self.module = .settlement
+                    self.settlementCanvasMode = .town3d
+                    if modeArg == "town3d_painted" { self.town3DOptions.style = .painted }
+                    else if modeArg == "town3d_line" { self.town3DOptions.style = .line }
+                    else if modeArg == "town3d_night" { self.town3DOptions.style = .realistic; self.town3DOptions.timeOfDay = 22.0 }
+                    self.metalRenderer?.clearTerrainForNonWorld()
+                    self.metalRenderer?.useHybridMetalTerrain = false
+                    let sum = try await kernel.generateSettlement(params: self.settlementParams)
+                    self.settlementSummary = sum
+                    self.timelinePop = sum.population
+                    let buffers = try await kernel.buildTown3D(groundStyleId: self.settleTheme)
+                    self.town3DRenderer?.upload(buffers: buffers)
+                    let gPacket = try await kernel.buildTown3DGroundTexture(styleId: self.settleTheme, maxDimensionPx: 2048)
+                    self.town3DRenderer?.uploadGroundTexture(packet: gPacket)
+                    self.pendingReset3DCamera = true
 
                 case "settlement":
                     self.module = .settlement

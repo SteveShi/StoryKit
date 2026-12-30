@@ -122,6 +122,13 @@ extension StoryKitSceneController {
 
     private func drawWorldTabContent(ctx: RenderContext, input: ZeroKitFrameInput, x: CGFloat, startY: CGFloat, width: CGFloat, clipPt: CGRect) -> CGFloat {
         var y = startY
+        if store.worldCanvasMode == .holo {
+            y = drawHoloControlCard(ctx: ctx, input: input, x: x, y: y, width: width, clipPt: clipPt)
+            y += 6
+            let pal = ctx.palette
+            ctx.addRect(CGRect(x: x, y: y, width: width, height: 1), radiusPt: 0, fill: pal.border, clipPt: clipPt, layer: .glassChrome)
+            y += 8
+        }
         // When in Edit Mode, pin the accent-framed Editor Card at the VERY TOP of the sidebar so the mode switch is unmistakable.
         if store.worldCanvasMode == .edit && (store.worldTab == .terrain || store.worldTab == .nature || store.worldTab == .human) {
             y = drawSharedWorldEditorSection(ctx: ctx, input: input, x: x, y: y, width: width, clipPt: clipPt)
@@ -618,13 +625,119 @@ extension StoryKitSceneController {
 
     // MARK: - 2. Settlement 5 Tabs
 
+    private func drawHoloControlCard(ctx: RenderContext, input: ZeroKitFrameInput, x: CGFloat, y startY: CGFloat, width: CGFloat, clipPt: CGRect) -> CGFloat {
+        let pal = ctx.palette
+        let cardPad: CGFloat = 9
+        let cx = x + cardPad
+        let cw = width - cardPad * 2
+        let cardH: CGFloat = 236
+        let cardRect = CGRect(x: x, y: startY, width: width, height: cardH)
+        let cardTint = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.isLightMode ? 0.10 : 0.14)
+        let cardBorder = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.isLightMode ? 0.48 : 0.55)
+        ctx.addRect(cardRect, radiusPt: 12, fill: cardTint, border: cardBorder, borderWidthPt: 1.0, clipPt: clipPt, layer: .glassChrome)
+        ctx.addRect(CGRect(x: x + 1, y: startY + 10, width: 3, height: 22), radiusPt: 1.5, fill: pal.accent, clipPt: clipPt, layer: .glassChrome)
+
+        var y = startY + 10
+        ctx.drawText(store.localized("3D 全息投影台", "3D Hologram Table", "3D ホログラム"), xPt: Float(cx + 4), yPt: Float(y), role: .semibold, sizePt: 12.5, color: pal.textPrimary, clipPt: clipPt, layer: .glassChrome)
+        ButtonAtom.draw(into: ctx, id: "grp.wmode_paper", title: store.localized("返回纸图", "Paper", "紙図へ"), variant: .secondary, rectPt: CGRect(x: x + width - cardPad - 68, y: y - 4, width: 68, height: 22), isHovered: input.hoveredID == "grp.wmode_paper", isPressed: input.pressedID == "grp.wmode_paper", clipPt: clipPt, layer: .glassChrome, zOrder: 325)
+        y += 26
+
+        // 4 Cartographer Holo Palettes
+        let hpalBehavior = ChoiceGroupBehavior(
+            groupID: "grp.hpal",
+            items: [
+                .init(id: "tactical", label: store.localized("战术", "Tact", "戦術")),
+                .init(id: "crimson", label: store.localized("警戒", "Alert", "警戒")),
+                .init(id: "phosphor", label: store.localized("雷达", "Radar", "レーダ")),
+                .init(id: "arctic", label: store.localized("极地", "Arctic", "極地")),
+            ],
+            selectedID: store.holoOptions.palette.rawValue
+        )
+        ChoiceGroupAtom.draw(into: ctx, behavior: hpalBehavior, rectPt: CGRect(x: cx, y: y, width: cw, height: 26), style: .segmented, springIndex: controls.spring(id: "sp.hpal", target: Float(max(0, hpalBehavior.selectedIndex)), reduceMotion: ctx.reduceMotion), hoveredID: input.hoveredID, focusedID: input.focusedID, clipPt: clipPt, layer: .glassChrome, zOrder: 322)
+        y += 34
+
+        y = drawSliderRow(ctx: ctx, input: input, behavior: holoExagSlider, label: store.localized("垂直夸张", "Vertical Relief", "起伏誇張"), valueText: String(format: "%.1f×", holoExagSlider.value), x: cx, y: y, width: cw, clipPt: clipPt)
+        y = drawToggleRow(ctx: ctx, input: input, id: "htg.labels", label: store.localized("3D 地名引线标注", "3D Callout Labels", "3D 注記"), isOn: store.holoOptions.showLabels, x: cx, y: y, width: cw, clipPt: clipPt)
+        y = drawToggleRow(ctx: ctx, input: input, id: "htg.hud", label: store.localized("战术读数 HUD", "Tactical HUD", "戦術 HUD"), isOn: store.holoOptions.showHUD, x: cx, y: y, width: cw, clipPt: clipPt)
+        y += 4
+
+        ButtonAtom.draw(into: ctx, id: "btn.reset3DCam", title: store.localized("重置视角 (R)", "Reset Camera (R)", "視点リセット (R)"), symbol: "view.3d", variant: .secondary, rectPt: CGRect(x: cx, y: y, width: cw, height: 26), isHovered: input.hoveredID == "btn.reset3DCam", isPressed: input.pressedID == "btn.reset3DCam", clipPt: clipPt, layer: .glassChrome, zOrder: 322)
+        return startY + cardH + 6
+    }
+
+    private func drawTown3DControlCard(ctx: RenderContext, input: ZeroKitFrameInput, x: CGFloat, y startY: CGFloat, width: CGFloat, clipPt: CGRect) -> CGFloat {
+        let pal = ctx.palette
+        let cardPad: CGFloat = 9
+        let cx = x + cardPad
+        let cw = width - cardPad * 2
+        let cardH: CGFloat = 408
+        let cardRect = CGRect(x: x, y: startY, width: width, height: cardH)
+        let cardTint = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.isLightMode ? 0.10 : 0.14)
+        let cardBorder = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.isLightMode ? 0.48 : 0.55)
+        ctx.addRect(cardRect, radiusPt: 12, fill: cardTint, border: cardBorder, borderWidthPt: 1.0, clipPt: clipPt, layer: .glassChrome)
+        ctx.addRect(CGRect(x: x + 1, y: startY + 10, width: 3, height: 22), radiusPt: 1.5, fill: pal.accent, clipPt: clipPt, layer: .glassChrome)
+
+        var y = startY + 10
+        ctx.drawText(store.localized("3D 聚落沙盘控制台", "3D Town Sandbox", "3D 集落ジオラマ"), xPt: Float(cx + 4), yPt: Float(y), role: .semibold, sizePt: 12.5, color: pal.textPrimary, clipPt: clipPt, layer: .glassChrome)
+        ButtonAtom.draw(into: ctx, id: "grp.smode_map", title: store.localized("返回 2D", "2D Map", "2D 地図"), variant: .secondary, rectPt: CGRect(x: x + width - cardPad - 64, y: y - 4, width: 64, height: 22), isHovered: input.hoveredID == "grp.smode_map", isPressed: input.pressedID == "grp.smode_map", clipPt: clipPt, layer: .glassChrome, zOrder: 325)
+        y += 26
+
+        // 3 Town3D Rendering Styles (写实 / 彩绘 / 线稿)
+        let stBehavior = ChoiceGroupBehavior(
+            groupID: "grp.t3style",
+            items: [
+                .init(id: "realistic", label: store.localized("写实", "Real", "写実")),
+                .init(id: "painted", label: store.localized("彩绘", "Paint", "彩絵")),
+                .init(id: "line", label: store.localized("线稿", "Line", "線画")),
+            ],
+            selectedID: store.town3DOptions.style.rawValue
+        )
+        ChoiceGroupAtom.draw(into: ctx, behavior: stBehavior, rectPt: CGRect(x: cx, y: y, width: cw, height: 26), style: .segmented, springIndex: controls.spring(id: "sp.t3style", target: Float(max(0, stBehavior.selectedIndex)), reduceMotion: ctx.reduceMotion), hoveredID: input.hoveredID, focusedID: input.focusedID, clipPt: clipPt, layer: .glassChrome, zOrder: 322)
+        y += 32
+
+        // 4 Quick Daylight Presets
+        let qW = (cw - 12) / 4
+        let presets: [(String, String, Double)] = [
+            ("t3time.dawn", store.localized("晨光", "Dawn", "朝"), 6.5),
+            ("t3time.noon", store.localized("正午", "Noon", "昼"), 13.5),
+            ("t3time.dusk", store.localized("黄昏", "Dusk", "夕"), 18.25),
+            ("t3time.night", store.localized("夜景", "Night", "夜"), 22.0),
+        ]
+        for (i, p) in presets.enumerated() {
+            let isCur = abs(store.town3DOptions.timeOfDay - p.2) < 1.25
+            ButtonAtom.draw(into: ctx, id: p.0, title: p.1, variant: isCur ? .primary : .secondary, rectPt: CGRect(x: cx + CGFloat(i) * (qW + 4), y: y, width: qW, height: 24), isHovered: input.hoveredID == p.0, isPressed: input.pressedID == p.0, clipPt: clipPt, layer: .glassChrome, zOrder: 322)
+        }
+        y += 30
+
+        let hr = Int(townTimeSlider.value)
+        let mn = Int((townTimeSlider.value - Float(hr)) * 60)
+        y = drawSliderRow(ctx: ctx, input: input, behavior: townTimeSlider, label: store.localized("时刻 (昼夜)", "Time of Day", "時刻"), valueText: String(format: "%02d:%02d", hr % 24, mn), x: cx, y: y, width: cw, clipPt: clipPt)
+        y = drawSliderRow(ctx: ctx, input: input, behavior: townSunAzSlider, label: store.localized("太阳方位", "Sun Azimuth", "太陽方位"), valueText: "\(Int(townSunAzSlider.value))°", x: cx, y: y, width: cw, clipPt: clipPt)
+        y = drawSliderRow(ctx: ctx, input: input, behavior: townSunElSlider, label: store.localized("太阳高度", "Sun Elevation", "太陽高度"), valueText: "\(Int(townSunElSlider.value))°", x: cx, y: y, width: cw, clipPt: clipPt)
+        y = drawToggleRow(ctx: ctx, input: input, id: "t3tg.haze", label: store.localized("空气透视薄雾", "Atmospheric Haze", "空気遠近"), isOn: store.town3DOptions.haze, x: cx, y: y, width: cw, clipPt: clipPt)
+        y = drawToggleRow(ctx: ctx, input: input, id: "t3tg.stage", label: store.localized("沙盘底座展台", "Diorama Plinth", "ジオラマ台座"), isOn: store.town3DOptions.stage, x: cx, y: y, width: cw, clipPt: clipPt)
+        y = drawToggleRow(ctx: ctx, input: input, id: "t3tg.labels", label: store.localized("3D 地标标注", "3D Landmark Labels", "3D 地名"), isOn: store.town3DOptions.showLabels, x: cx, y: y, width: cw, clipPt: clipPt)
+        y += 4
+
+        ButtonAtom.draw(into: ctx, id: "btn.reset3DCam", title: store.localized("重置视角 (R) · 双击飞行", "Reset View (R) · Dbl-Click Fly", "視点リセット (R)"), symbol: "view.3d", variant: .secondary, rectPt: CGRect(x: cx, y: y, width: cw, height: 26), isHovered: input.hoveredID == "btn.reset3DCam", isPressed: input.pressedID == "btn.reset3DCam", clipPt: clipPt, layer: .glassChrome, zOrder: 322)
+        return startY + cardH + 6
+    }
+
     private func drawSettlementTabContent(ctx: RenderContext, input: ZeroKitFrameInput, x: CGFloat, startY: CGFloat, width: CGFloat, clipPt: CGRect) -> CGFloat {
+        var y = startY
+        if store.settlementCanvasMode == .town3d {
+            y = drawTown3DControlCard(ctx: ctx, input: input, x: x, y: y, width: width, clipPt: clipPt)
+            y += 6
+            let pal = ctx.palette
+            ctx.addRect(CGRect(x: x, y: y, width: width, height: 1), radiusPt: 0, fill: pal.border, clipPt: clipPt, layer: .glassChrome)
+            y += 8
+        }
         switch store.settlementTab {
-        case .generate: return drawSettlementGenTab(ctx: ctx, input: input, x: x, startY: startY, width: width, clipPt: clipPt)
-        case .features: return drawSettlementFeaturesTab(ctx: ctx, input: input, x: x, startY: startY, width: width, clipPt: clipPt)
-        case .style: return drawSettlementStyleTab(ctx: ctx, input: input, x: x, startY: startY, width: width, clipPt: clipPt)
-        case .regions: return drawSettlementRegionsTab(ctx: ctx, input: input, x: x, startY: startY, width: width, clipPt: clipPt)
-        case .stats: return drawSettlementStatsTab(ctx: ctx, input: input, x: x, startY: startY, width: width, clipPt: clipPt)
+        case .generate: return drawSettlementGenTab(ctx: ctx, input: input, x: x, startY: y, width: width, clipPt: clipPt)
+        case .features: return drawSettlementFeaturesTab(ctx: ctx, input: input, x: x, startY: y, width: width, clipPt: clipPt)
+        case .style: return drawSettlementStyleTab(ctx: ctx, input: input, x: x, startY: y, width: width, clipPt: clipPt)
+        case .regions: return drawSettlementRegionsTab(ctx: ctx, input: input, x: x, startY: y, width: width, clipPt: clipPt)
+        case .stats: return drawSettlementStatsTab(ctx: ctx, input: input, x: x, startY: y, width: width, clipPt: clipPt)
         }
     }
 

@@ -107,17 +107,12 @@ private struct ZeroKitMapHostView: NSViewRepresentable {
 
             canvas.renderHooks = CompositorRenderHooks(
                 preGlass: { [weak store, weak sceneController] pass in
-                    guard let store, let sceneController, let renderer = store.metalRenderer else { return 0 }
+                    guard let store, let sceneController else { return 0 }
                     let vpPt = CGSize(
                         width: CGFloat(pass.viewportPx.x) / CGFloat(max(1.0, pass.scale)),
                         height: CGFloat(pass.viewportPx.y) / CGFloat(max(1.0, pass.scale))
                     )
-                    return renderer.encodePreGlass(
-                        pass: pass,
-                        camera: sceneController.camera,
-                        viewportPt: vpPt,
-                        isLightMode: store.isLightMode
-                    )
+                    return store.encodePreGlass(pass: pass, sceneController: sceneController, viewportPt: vpPt)
                 }
             )
             return canvas

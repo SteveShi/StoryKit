@@ -64,12 +64,25 @@ extension StoryKitStore {
 
     public func setWorldCanvasMode(_ mode: WorldCanvasMode) {
         guard worldCanvasMode != mode else { return }
+        let wasHolo = (worldCanvasMode == .holo)
         worldCanvasMode = mode
+        if wasHolo && mode != .holo {
+            threeDTask?.cancel()
+            holoRenderer?.releaseTransientGPUResources()
+        }
         if mode == .paper {
             worldBrushTool = .pan
             brushTool = .pan
             selectedEditLabelIndex = nil
             metalRenderer?.brushRadiusScreenPt = 0
+        } else if mode == .holo {
+            worldBrushTool = .pan
+            brushTool = .pan
+            selectedEditLabelIndex = nil
+            activePlaceCard = nil
+            metalRenderer?.brushRadiusScreenPt = 0
+            pendingReset3DCamera = true
+            rebuildHolo3D()
         } else if mode == .areas {
             worldBrushTool = .pan
             brushTool = .pan
@@ -90,6 +103,86 @@ extension StoryKitStore {
             }
         }
         syncEditorRendererMode()
+    }
+
+    public func setSettlementCanvasMode(_ mode: SettlementCanvasMode) {
+        guard settlementCanvasMode != mode else { return }
+        let was3D = (settlementCanvasMode == .town3d)
+        settlementCanvasMode = mode
+        settlementRegionsMode = (mode == .regions)
+        if was3D && mode != .town3d {
+            threeDTask?.cancel()
+            town3DRenderer?.releaseTransientGPUResources()
+        }
+        if mode == .regions {
+            settlementTab = .regions
+        } else if mode == .town3d {
+            pendingReset3DCamera = true
+            rebuildTown3D()
+        }
+        requestRedraw()
+    }
+
+    public func rebuildHolo3D() {
+        guard module == .world, worldSummary != nil else { return }
+        threeDTask?.cancel()
+        isBusy = true
+        statusText = localized("正在构建 3D 全息地形…", "Building 3D hologram…", "3D ホログラム構築中…")
+        requestRedraw()
+
+        threeDTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let fields = try await self.kernel.buildHoloFields()
+                guard !Task.isCancelled else { return }
+                self.holoRenderer?.upload(fields: fields)
+                self.isBusy = false
+                self.statusText = ""
+                self.errorText = nil
+                self.requestRedraw()
+            } catch {
+                self.isBusy = false
+                self.statusText = ""
+                self.errorText = error.localizedDescription
+                self.requestRedraw()
+            }
+        }
+    }
+
+    public func rebuildTown3D(groundOnly: Bool = false) {
+        guard module == .settlement, settlementSummary != nil else { return }
+        threeDTask?.cancel()
+        let theme = settleTheme
+        isBusy = true
+        statusText = localized(
+            groundOnly ? "正在更新 3D 地表纹理…" : "正在构建 3D 聚落沙盘…",
+            groundOnly ? "Updating 3D ground texture…" : "Building 3D town diorama…",
+            groundOnly ? "3D 地表テクスチャ更新中…" : "3D 集落ジオラマ構築中…"
+        )
+        requestRedraw()
+
+        threeDTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                if !groundOnly || self.town3DRenderer?.hasData != true {
+                    let buffers = try await self.kernel.buildTown3D(groundStyleId: theme)
+                    guard !Task.isCancelled else { return }
+                    self.town3DRenderer?.upload(buffers: buffers)
+                }
+                let gPacket = try await self.kernel.buildTown3DGroundTexture(styleId: theme, maxDimensionPx: 2048)
+                guard !Task.isCancelled else { return }
+                self.town3DRenderer?.uploadGroundTexture(packet: gPacket)
+                self.isBusy = false
+                self.statusText = ""
+                self.errorText = nil
+                self.requestRedraw()
+            } catch {
+                self.isBusy = false
+                self.statusText = ""
+                self.errorText = error.localizedDescription
+                self.requestRedraw()
+            }
+        }
     }
 
     public func pushWorldEditUndoSnapshot() {
@@ -597,6 +690,10 @@ extension StoryKitStore {
     public func seekSettlementTimeline(to pop: Int) {
         let clamped = max(30, pop)
         timelinePop = clamped
+        if settlementCanvasMode == .town3d && settlementHistory != nil && town3DRenderer?.hasData == true {
+            requestRedraw()
+            return
+        }
         let theme = settleTheme
         let opts = settleOpts
         Task { [weak self] in

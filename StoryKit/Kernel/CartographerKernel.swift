@@ -898,7 +898,96 @@ public final class CartographerKernel: @unchecked Sendable {
         return try JSONDecoder().decode(KernelCatalog.self, from: data)
     }
 
+    // MARK: - P2 3D Geometry Builders (Holo + Town3D)
+
+    public func buildHoloFields() async throws -> HoloFieldBuffers {
+        try await runOnQueue {
+            try self.ensureBootedLocked(language: "zh")
+            let result: HoloFieldBuffers = try autoreleasepool {
+                let metaStr = try self.callKernelStringLocked("buildHoloFieldsJSON", args: [])
+                let meta = try self.decodeJSON(HoloBuildMeta.self, from: metaStr)
+                guard let ctx = self.context,
+                      let obj = ctx.objectForKeyedSubscript("__storykitHolo"),
+                      !obj.isUndefined, !obj.isNull else {
+                    throw CartographerKernelError.invalidPayload("Missing __storykitHolo buffers")
+                }
+                let ground = try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "ground")
+                let landBlur = try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "landBlur")
+                let near = try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "near")
+                return HoloFieldBuffers(meta: meta, ground: ground, landBlur: landBlur, near: near)
+            }
+            self.reclaimMemoryLocked()
+            return result
+        }
+    }
+
+    public func buildTown3D(groundStyleId: String) async throws -> Town3DMeshBuffers {
+        try await runOnQueue {
+            try self.ensureBootedLocked(language: "zh")
+            let result: Town3DMeshBuffers = try autoreleasepool {
+                let metaStr = try self.callKernelStringLocked("buildTown3DJSON", args: [groundStyleId])
+                let meta = try self.decodeJSON(Town3DBuildMeta.self, from: metaStr)
+                guard let ctx = self.context,
+                      let obj = ctx.objectForKeyedSubscript("__storykitTown3D"),
+                      !obj.isUndefined, !obj.isNull else {
+                    throw CartographerKernelError.invalidPayload("Missing __storykitTown3D buffers")
+                }
+                return Town3DMeshBuffers(
+                    meta: meta,
+                    bPos: try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "bPos", allowEmpty: true),
+                    bNrm: try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "bNrm", allowEmpty: true),
+                    bCol: try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "bCol", allowEmpty: true),
+                    bUv: try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "bUv", allowEmpty: true),
+                    bLife: try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "bLife", allowEmpty: true),
+                    tPos: try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "tPos", allowEmpty: true),
+                    tNrm: try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "tNrm", allowEmpty: true),
+                    tNrm2: try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "tNrm2", allowEmpty: true),
+                    tCarve: try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "tCarve", allowEmpty: true),
+                    tIdx: try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "tIdx", allowEmpty: true),
+                    tWet: try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "tWet", allowEmpty: true),
+                    tRim: try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "tRim", allowEmpty: true),
+                    treeInst: try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "treeInst", allowEmpty: true),
+                    treeAttr: try self.copyTypedArrayFieldLocked(ctx: ctx, container: obj, key: "treeAttr", allowEmpty: true)
+                )
+            }
+            self.reclaimMemoryLocked()
+            return result
+        }
+    }
+
+    public func buildTown3DGroundTexture(styleId: String, maxDimensionPx: Int = 2048) async throws -> RasterizedMapPacket {
+        try await runOnQueue {
+            try self.ensureBootedLocked(language: "zh")
+            let packet: RasterizedMapPacket = try autoreleasepool {
+                let metaStr = try self.callKernelStringLocked("buildTown3DGroundBinary", args: [styleId])
+                return try self.rasterizeCurrentBinaryLocked(
+                    metaJSON: metaStr,
+                    maxDimensionPx: maxDimensionPx,
+                    skipBaseMapFills: false
+                )
+            }
+            self.reclaimMemoryLocked()
+            return packet
+        }
+    }
+
     // MARK: - Zero-Copy TypedArray Transfer
+
+    private func copyTypedArrayFieldLocked(ctx: JSContext, container: JSValue, key: String, allowEmpty: Bool = false) throws -> Data {
+        guard let arr = container.objectForKeyedSubscript(key), !arr.isUndefined, !arr.isNull else {
+            if allowEmpty { return Data() }
+            throw CartographerKernelError.invalidPayload("Missing field buffer '\(key)'")
+        }
+        var err: JSValueRef?
+        let byteLen = JSObjectGetTypedArrayByteLength(ctx.jsGlobalContextRef, arr.jsValueRef, &err)
+        if byteLen == 0 && allowEmpty { return Data() }
+        guard err == nil, byteLen > 0,
+              let ptr = JSObjectGetTypedArrayBytesPtr(ctx.jsGlobalContextRef, arr.jsValueRef, &err),
+              err == nil else {
+            throw CartographerKernelError.invalidPayload("Failed reading TypedArray '\(key)'")
+        }
+        return Data(bytes: ptr, count: byteLen)
+    }
 
     private func injectFloat32ArrayLocked(ctx: JSContext, globalName: String, values: [Float]) -> Bool {
         var err: JSValueRef?

@@ -661,7 +661,19 @@ public enum WorldInspectorTab: String, CaseIterable, Sendable, Codable {
 }
 
 public enum WorldCanvasMode: String, CaseIterable, Sendable, Codable {
-    case paper, areas, edit
+    case paper, areas, holo, edit
+}
+
+public enum SettlementCanvasMode: String, CaseIterable, Sendable, Codable {
+    case map, regions, town3d
+}
+
+public enum HoloPaletteID: String, CaseIterable, Sendable, Codable {
+    case tactical, crimson, phosphor, arctic
+}
+
+public enum Town3DStyleMode: String, CaseIterable, Sendable, Codable {
+    case realistic, painted, line
 }
 
 public enum WorldBrushTool: String, CaseIterable, Sendable, Codable {
@@ -1320,5 +1332,136 @@ public enum MemoryMetrics {
         }
         guard kr == KERN_SUCCESS else { return 0 }
         return Double(info.phys_footprint) / (1024.0 * 1024.0)
+    }
+}
+
+// MARK: - P2 3D Models (Holo & Town3D)
+
+public struct HoloOptionsModel: Codable, Sendable, Equatable {
+    public var palette: HoloPaletteID = .tactical
+    public var exaggeration: Double = 1.0
+    public var showLabels: Bool = true
+    public var showHUD: Bool = true
+
+    public init() {}
+}
+
+public struct Town3DOptionsModel: Codable, Sendable, Equatable {
+    public var style: Town3DStyleMode = .realistic
+    public var timeOfDay: Double = 14.5
+    public var sunAzimuth: Double = 225.0
+    public var sunElevation: Double = 42.0
+    public var haze: Bool = true
+    public var stage: Bool = true
+    public var showLabels: Bool = true
+
+    public init() {}
+}
+
+public struct HoloMassModel: Codable, Sendable, Equatable {
+    public let id: Int
+    public let cells: Int
+    public let x: Double
+    public let y: Double
+    public let peak: Double
+    public let peakX: Double
+    public let peakY: Double
+}
+
+public struct HoloLabelModel: Codable, Sendable, Equatable {
+    public let name: String
+    public let kind: String
+    public let gx: Double
+    public let gy: Double
+    public let elevKm: Double
+    public let importance: Int
+}
+
+public struct HoloBuildMeta: Codable, Sendable, Equatable {
+    public let W: Int
+    public let H: Int
+    public let peak: Double
+    public let massCount: Int
+    public let masses: [HoloMassModel]
+    public let labels: [HoloLabelModel]
+    public let elapsedMs: Int
+}
+
+public struct HoloFieldBuffers: Sendable {
+    public let meta: HoloBuildMeta
+    public let ground: Data     // Float32[W*H]
+    public let landBlur: Data   // Float32[W*H]
+    public let near: Data       // Int32[W*H]
+
+    public init(meta: HoloBuildMeta, ground: Data, landBlur: Data, near: Data) {
+        self.meta = meta
+        self.ground = ground
+        self.landBlur = landBlur
+        self.near = near
+    }
+}
+
+public struct Town3DLabelModel: Codable, Sendable, Equatable {
+    public let name: String
+    public let kind: String
+    public let x: Double
+    public let z: Double
+}
+
+public struct Town3DBuildMeta: Codable, Sendable, Equatable {
+    public let width: Double
+    public let height: Double
+    public let culture: String
+    public let population: Int
+    public let maxPopulation: Int
+    public let buildingVerts: Int
+    public let terrainVerts: Int
+    public let terrainIndices: Int
+    public let waterIndices: Int
+    public let rimVerts: Int
+    public let treeCount: Int
+    public let tris: Int
+    public let buildMs: Int
+    public let labels: [Town3DLabelModel]
+}
+
+public struct Town3DMeshBuffers: Sendable {
+    public let meta: Town3DBuildMeta
+    public let bPos: Data       // Float32[buildingVerts * 3]
+    public let bNrm: Data       // Int8[buildingVerts * 4]
+    public let bCol: Data       // UInt8[buildingVerts * 4]
+    public let bUv: Data        // Float32[buildingVerts * 3]
+    public let bLife: Data      // Float32[buildingVerts * 3]
+    public let tPos: Data       // Float32[terrainVerts * 3]
+    public let tNrm: Data       // Int8[terrainVerts * 3]
+    public let tNrm2: Data      // Int8[terrainVerts * 3]
+    public let tCarve: Data     // Float32[terrainVerts * 4]
+    public let tIdx: Data       // UInt32[terrainIndices]
+    public let tWet: Data       // UInt32[waterIndices]
+    public let tRim: Data       // Float32[rimVerts * 3]
+    public let treeInst: Data   // Float32[treeCount * 6]
+    public let treeAttr: Data   // UInt8[treeCount * 12]
+
+    public init(
+        meta: Town3DBuildMeta,
+        bPos: Data, bNrm: Data, bCol: Data, bUv: Data, bLife: Data,
+        tPos: Data, tNrm: Data, tNrm2: Data, tCarve: Data, tIdx: Data, tWet: Data, tRim: Data,
+        treeInst: Data, treeAttr: Data
+    ) {
+        self.meta = meta
+        self.bPos = bPos
+        self.bNrm = bNrm
+        self.bCol = bCol
+        self.bUv = bUv
+        self.bLife = bLife
+        self.tPos = tPos
+        self.tNrm = tNrm
+        self.tNrm2 = tNrm2
+        self.tCarve = tCarve
+        self.tIdx = tIdx
+        self.tWet = tWet
+        self.tRim = tRim
+        self.treeInst = treeInst
+        self.treeAttr = treeAttr
     }
 }

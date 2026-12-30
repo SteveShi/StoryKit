@@ -10,6 +10,7 @@ extension StoryKitSceneController {
 
     internal func drawCanvasOverlays(ctx: RenderContext, input: ZeroKitFrameInput) {
         drawModeSwitcherPill(ctx: ctx, input: input)
+        draw3DOverlaysIfNeeded(ctx: ctx, input: input)
         drawInteractivePolygonOverlay(ctx: ctx, input: input)
         drawWorldEditorOverlayIfNeeded(ctx: ctx, input: input)
         drawGrowDraftRoadOverlay(ctx: ctx)
@@ -29,7 +30,7 @@ extension StoryKitSceneController {
         let pillY: CGFloat = 66
 
         if store.module == .world {
-            let pillW: CGFloat = 196
+            let pillW: CGFloat = 252
             let pillR = CGRect(x: centerX - pillW * 0.5, y: pillY, width: pillW, height: 32)
             lastModePillRect = pillR
             ctx.addSoftShadow(pillR, radiusPt: 16, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, 0.22), layer: .glassChrome)
@@ -39,6 +40,7 @@ extension StoryKitSceneController {
                 items: [
                     .init(id: "paper", label: store.localized("纸图", "Paper", "紙図")),
                     .init(id: "areas", label: store.localized("区域", "Areas", "区域")),
+                    .init(id: "holo", label: store.localized("全息", "Holo", "全息")),
                     .init(id: "edit", label: store.localized("编辑", "Edit", "編集")),
                 ],
                 selectedID: store.worldCanvasMode.rawValue
@@ -46,11 +48,13 @@ extension StoryKitSceneController {
             ChoiceGroupAtom.draw(into: ctx, behavior: modeBehavior, rectPt: pillR.insetBy(dx: 3, dy: 3), style: .segmented, springIndex: controls.spring(id: "sp.wmode", target: Float(modeBehavior.selectedIndex), reduceMotion: ctx.reduceMotion), hoveredID: input.hoveredID, focusedID: input.focusedID, clipPt: pillR, layer: .glassChrome, zOrder: 315)
         } else if store.module == .settlement {
             let hasBack = (store.enteredFromWorldPlace != nil)
-            let pillW: CGFloat = hasBack ? 248 : 138
+            let pillW: CGFloat = hasBack ? 326 : 220
             let pillR = CGRect(x: centerX - pillW * 0.5, y: pillY, width: pillW, height: 32)
             lastModePillRect = pillR
+            let bright3D = !ctx.isLightMode && store.settlementCanvasMode == .town3d && (store.town3DOptions.style == .line || store.town3DOptions.style == .painted)
+            let pillTint = bright3D ? SIMD4<Float>(0.09, 0.10, 0.12, 0.78) : pal.glassTint
             ctx.addSoftShadow(pillR, radiusPt: 16, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, 0.22), layer: .glassChrome)
-            ctx.addLiquidGlass(pillR, radiusPt: 16, tint: pal.glassTint, border: pal.glassBorder, borderWidthPt: 0.7, layer: .glassChrome)
+            ctx.addLiquidGlass(pillR, radiusPt: 16, tint: pillTint, border: pal.glassBorder, borderWidthPt: 0.7, layer: .glassChrome)
             var sx = pillR.minX + 3
             if hasBack {
                 ButtonAtom.draw(into: ctx, id: "btn.backWorld", title: store.localized("返回世界", "Back", "世界へ"), symbol: "chevron.left", variant: .ghost, rectPt: CGRect(x: sx, y: pillR.minY + 3, width: 102, height: 26), isHovered: input.hoveredID == "btn.backWorld", isPressed: input.pressedID == "btn.backWorld", clipPt: pillR, layer: .glassChrome, zOrder: 320)
@@ -61,8 +65,9 @@ extension StoryKitSceneController {
                 items: [
                     .init(id: "map", label: store.localized("地图", "Map", "地図")),
                     .init(id: "regions", label: store.localized("区域", "Regions", "区域")),
+                    .init(id: "town3d", label: store.localized("3D 沙盘", "3D Town", "3D 沙盤")),
                 ],
-                selectedID: store.settlementRegionsMode ? "regions" : "map"
+                selectedID: store.settlementCanvasMode.rawValue
             )
             ChoiceGroupAtom.draw(into: ctx, behavior: smBehavior, rectPt: CGRect(x: sx, y: pillR.minY + 3, width: pillR.maxX - sx - 3, height: 26), style: .segmented, springIndex: controls.spring(id: "sp.smode", target: Float(smBehavior.selectedIndex), reduceMotion: ctx.reduceMotion), hoveredID: input.hoveredID, focusedID: input.focusedID, clipPt: pillR, layer: .glassChrome, zOrder: 315)
         }
@@ -407,6 +412,7 @@ extension StoryKitSceneController {
     // MARK: - Bottom-Right Hover Probe HUD
 
     private func drawHoverProbeHUD(ctx: RenderContext, input: ZeroKitFrameInput) {
+        guard !store.isActive3DMode else { return }
         let probe: ProbeCardModel? = (store.module == .world) ? store.worldProbe : ((store.module == .settlement) ? store.settlementProbe : nil)
         guard let probe, (!probe.title.isEmpty || !probe.rows.isEmpty) else { return }
 
@@ -448,8 +454,10 @@ extension StoryKitSceneController {
         let rect = CGRect(x: centerX - barW * 0.5, y: input.viewportPt.height - barH - 16, width: barW, height: barH)
         lastBottomBarRect = rect
 
+        let bright3D = !ctx.isLightMode && store.settlementCanvasMode == .town3d && (store.town3DOptions.style == .line || store.town3DOptions.style == .painted)
+        let tlTint = bright3D ? SIMD4<Float>(0.09, 0.10, 0.12, 0.78) : pal.glassTint
         ctx.addSoftShadow(rect, radiusPt: 22, sigmaPt: 14, offsetYPt: 5, color: SIMD4(0, 0, 0, 0.28), layer: .glassChrome)
-        ctx.addLiquidGlass(rect, radiusPt: 22, tint: pal.glassTint, border: pal.glassBorder, borderWidthPt: 0.75, layer: .glassChrome)
+        ctx.addLiquidGlass(rect, radiusPt: 22, tint: tlTint, border: pal.glassBorder, borderWidthPt: 0.75, layer: .glassChrome)
 
         ButtonAtom.draw(into: ctx, id: "tl.play", title: "", symbol: store.isTimelinePlaying ? "pause.fill" : "play.fill", variant: .primary, rectPt: CGRect(x: rect.minX + 8, y: rect.midY - 14, width: 30, height: 28), isHovered: input.hoveredID == "tl.play", isPressed: input.pressedID == "tl.play", clipPt: rect, layer: .glassChrome, zOrder: 330)
 
@@ -562,6 +570,99 @@ extension StoryKitSceneController {
                 selectedID: store.growTerrainBrush
             )
             ChoiceGroupAtom.draw(into: ctx, behavior: tbBehavior, rectPt: CGRect(x: rect.minX + 8, y: r2Y, width: rect.width - 16, height: 26), style: .segmented, springIndex: controls.spring(id: "sp.gtb", target: Float(max(0, tbBehavior.selectedIndex)), reduceMotion: ctx.reduceMotion), hoveredID: input.hoveredID, focusedID: input.focusedID, clipPt: rect, layer: .glassChrome, zOrder: 330)
+        }
+    }
+
+    // MARK: - P2 3D Floating Labels & Tactical HUD (Holo + Town3D)
+
+    private func draw3DOverlaysIfNeeded(ctx: RenderContext, input: ZeroKitFrameInput) {
+        guard store.isActive3DMode else { return }
+        let pal = ctx.palette
+        let sidebarW = CGFloat(max(0, sidebarWidthSpring.value))
+        let rightW = CGFloat(max(libraryWidthSpring.value, pluginsWidthSpring.value))
+        let safeCanvas = CGRect(
+            x: sidebarW + 24,
+            y: 108,
+            width: max(80, input.viewportPt.width - sidebarW - rightW - 48),
+            height: max(80, input.viewportPt.height - 178)
+        )
+
+        if store.module == .world && store.worldCanvasMode == .holo,
+           let hr = store.holoRenderer,
+           let meta = hr.meta {
+            if store.holoOptions.showLabels {
+                var placed: [CGRect] = []
+                for lbl in meta.labels.prefix(16) {
+                    let wp = hr.worldPositionForGrid(gx: lbl.gx, gy: lbl.gy, elevKm: lbl.elevKm, exaggeration: store.holoOptions.exaggeration)
+                    let topWp = wp + SIMD3<Float>(0, lbl.kind == "capital" ? 4.2 : 2.6, 0)
+                    guard let pBase = orbitCamera.project(wp, viewportPt: input.viewportPt),
+                          let pTop = orbitCamera.project(topWp, viewportPt: input.viewportPt),
+                          safeCanvas.contains(pTop) else { continue }
+                    let tw = min(130, ctx.measureWidth(lbl.name, role: .semibold, sizePt: 10.5)) + 14
+                    let pill = CGRect(x: pTop.x - tw * 0.5, y: pTop.y - 19, width: tw, height: 19)
+                    if placed.contains(where: { $0.insetBy(dx: -4, dy: -3).intersects(pill) }) { continue }
+                    placed.append(pill)
+
+                    let accentCol: SIMD4<Float> = (lbl.kind == "capital")
+                        ? SIMD4<Float>(1.0, 0.48, 0.22, 0.92)
+                        : SIMD4<Float>(0.55, 0.80, 1.0, 0.82)
+                    ctx.addPolyline([pBase, CGPoint(x: pTop.x, y: pill.maxY)], widthPt: 1.0, color: accentCol, closed: false, clipPt: safeCanvas, layer: .overlay)
+                    ctx.addRect(CGRect(x: pBase.x - 2.5, y: pBase.y - 2.5, width: 5, height: 5), radiusPt: 2.5, fill: accentCol, clipPt: safeCanvas, layer: .overlay)
+                    ctx.addRect(pill, radiusPt: 4, fill: SIMD4<Float>(0.04, 0.08, 0.13, 0.82), border: accentCol, borderWidthPt: 0.8, clipPt: safeCanvas, layer: .overlay)
+                    ctx.drawText(lbl.name, xPt: Float(pill.minX + 7), yPt: Float(pill.minY + 3.5), role: .semibold, sizePt: 10.5, color: SIMD4<Float>(0.90, 0.95, 1.0, 1.0), maxWidthPt: tw - 12, clipPt: pill, layer: .overlay)
+                }
+            }
+
+            if store.holoOptions.showHUD {
+                let cardW: CGFloat = 228
+                let hasSel = hr.selectedMassID >= 0 && meta.masses.contains(where: { $0.id == hr.selectedMassID })
+                let cardH: CGFloat = hasSel ? 114 : 92
+                let rect = CGRect(x: input.viewportPt.width - rightW - cardW - 16, y: input.viewportPt.height - cardH - 16, width: cardW, height: cardH)
+                ctx.addSoftShadow(rect, radiusPt: 12, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, 0.30), layer: .glassChrome)
+                ctx.addLiquidGlass(rect, radiusPt: 12, tint: SIMD4<Float>(0.05, 0.10, 0.16, 0.72), border: pal.accent, borderWidthPt: 0.8, layer: .glassChrome)
+                ctx.drawText(store.localized("HOLO // 全息地形遥测", "HOLO // TERRAIN TELEMETRY", "HOLO // 地形テレメトリ"), xPt: Float(rect.minX + 10), yPt: Float(rect.minY + 9), role: .mono, sizePt: 10, color: pal.accent, clipPt: rect, layer: .glassChrome)
+                ctx.drawText(String(format: "PEAK %.2f km · MASSES %d", meta.peak, meta.massCount), xPt: Float(rect.minX + 10), yPt: Float(rect.minY + 29), role: .mono, sizePt: 11, color: SIMD4<Float>(0.88, 0.94, 1.0, 1.0), clipPt: rect, layer: .glassChrome)
+                if let sel = meta.masses.first(where: { $0.id == hr.selectedMassID }) {
+                    ctx.drawText(String(format: "LOCK #%d · %d cells · %.2f km", sel.id + 1, sel.cells, sel.peak), xPt: Float(rect.minX + 10), yPt: Float(rect.minY + 49), role: .mono, sizePt: 10.5, color: SIMD4<Float>(1.0, 0.56, 0.30, 1.0), clipPt: rect, layer: .glassChrome)
+                }
+                let hintY = rect.maxY - 22
+                ctx.drawText(store.localized("左键旋转 · 双指平移 · 捏合缩放 · 单击选陆块", "Drag Orbit · Scroll Pan · Click Lock", "ドラッグ回転・クリック選択"), xPt: Float(rect.minX + 10), yPt: Float(hintY), role: .regular, sizePt: 9.5, color: SIMD4<Float>(0.68, 0.78, 0.90, 0.85), maxWidthPt: cardW - 20, clipPt: rect, layer: .glassChrome)
+            }
+        } else if store.module == .settlement && store.settlementCanvasMode == .town3d,
+                  let tr = store.town3DRenderer,
+                  let meta = tr.meta {
+            if store.town3DOptions.showLabels {
+                var placed: [CGRect] = []
+                for lbl in meta.labels.prefix(14) {
+                    let wp = tr.metersToScene(SIMD3<Float>(Float(lbl.x), 14.0, Float(lbl.z)))
+                    guard let pt = orbitCamera.project(wp, viewportPt: input.viewportPt),
+                          safeCanvas.contains(pt) else { continue }
+                    let tw = min(130, ctx.measureWidth(lbl.name, role: .semibold, sizePt: 10.5)) + 14
+                    let pill = CGRect(x: pt.x - tw * 0.5, y: pt.y - 10, width: tw, height: 20)
+                    if placed.contains(where: { $0.insetBy(dx: -4, dy: -3).intersects(pill) }) { continue }
+                    placed.append(pill)
+
+                    let isLine = (store.town3DOptions.style == .line)
+                    let bg = isLine ? SIMD4<Float>(0.97, 0.96, 0.94, 0.92) : SIMD4<Float>(0.10, 0.11, 0.13, 0.78)
+                    let fg = isLine ? SIMD4<Float>(0.12, 0.12, 0.12, 1.0) : SIMD4<Float>(0.96, 0.97, 0.99, 1.0)
+                    ctx.addRect(pill, radiusPt: 10, fill: bg, border: pal.glassBorder, borderWidthPt: 0.7, clipPt: safeCanvas, layer: .overlay)
+                    ctx.drawText(lbl.name, xPt: Float(pill.minX + 7), yPt: Float(pill.minY + 4), role: .semibold, sizePt: 10.5, color: fg, maxWidthPt: tw - 12, clipPt: pill, layer: .overlay)
+                }
+            }
+
+            // Compact top-right 3D telemetry badge (aligned with mode pill, zero collision with bottom timeline!)
+            let cardW: CGFloat = 216
+            let cardH: CGFloat = 46
+            let rect = CGRect(x: input.viewportPt.width - rightW - cardW - 14, y: 66, width: cardW, height: cardH)
+            let bright3D = !ctx.isLightMode && (store.town3DOptions.style == .line || store.town3DOptions.style == .painted)
+            let hudTint = bright3D ? SIMD4<Float>(0.09, 0.10, 0.12, 0.78) : pal.glassTint
+            ctx.addSoftShadow(rect, radiusPt: 12, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, 0.25), layer: .glassChrome)
+            ctx.addLiquidGlass(rect, radiusPt: 12, tint: hudTint, border: pal.glassBorder, borderWidthPt: 0.7, layer: .glassChrome)
+            let hr = Int(store.town3DOptions.timeOfDay) % 24
+            let mn = Int((store.town3DOptions.timeOfDay - floor(store.town3DOptions.timeOfDay)) * 60)
+            let stats = String(format: "%dk tris · %d trees · %02d:%02d", max(1, meta.tris / 1000), meta.treeCount, hr, mn)
+            ctx.drawText(stats, xPt: Float(rect.minX + 10), yPt: Float(rect.minY + 8), role: .mono, sizePt: 10.5, color: pal.textPrimary, clipPt: rect, layer: .glassChrome)
+            ctx.drawText(store.localized("拖拽旋转 · 双指平移 · 双击飞近", "Drag Orbit · Scroll Pan · Dbl-Click Fly", "ドラッグ回転・ダブルクリック飛行"), xPt: Float(rect.minX + 10), yPt: Float(rect.minY + 26), role: .regular, sizePt: 9.5, color: pal.textSecondary, maxWidthPt: cardW - 20, clipPt: rect, layer: .glassChrome)
         }
     }
 

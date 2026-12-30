@@ -17,6 +17,8 @@ import simd
 public final class StoryKitSceneController: ZeroKitSceneController {
     public let store: StoryKitStore
     public var camera = CanvasCamera(originWorldPt: .zero, zoom: 0.72, minZoom: 0.15, maxZoom: 12.0)
+    public let orbitCamera = OrbitCamera3D()
+    public var elapsed3DTime: Float = 0
 
     internal let controls = ControlStateStore()
     internal var sidebarWidthSpring = Spring1D.apple(response: 0.28, dampingFraction: 0.90, initial: 320, epsilon: 0.1)
@@ -39,6 +41,8 @@ public final class StoryKitSceneController: ZeroKitSceneController {
     internal var lastPlaceCardRect: CGRect = .zero
 
     private var isPanningCanvas = false
+    private var isOrbiting3D = false
+    private var isPanning3D = false
     private var isSculptingTerrain = false
     private var isPaintingClimate = false
     private var isPaintingContinent = false
@@ -90,6 +94,12 @@ public final class StoryKitSceneController: ZeroKitSceneController {
     // Grow
     internal var growReliefSlider = SliderBehavior(id: "sl.growRelief", value: 0.3, range: 0.0...1.0, step: 0.05)
     internal var growBrushSlider = SliderBehavior(id: "sl.growBrush", value: 40, range: 10...150, step: 5)
+
+    // P2 3D Controls (Holo + Town3D)
+    internal var holoExagSlider = SliderBehavior(id: "sl.holoExag", value: 1.0, range: 0.3...2.5, step: 0.1)
+    internal var townTimeSlider = SliderBehavior(id: "sl.townTime", value: 14.5, range: 0.0...24.0, step: 0.25)
+    internal var townSunAzSlider = SliderBehavior(id: "sl.townSunAz", value: 225, range: 0...360, step: 5)
+    internal var townSunElSlider = SliderBehavior(id: "sl.townSunEl", value: 42, range: 10...80, step: 2)
 
     internal var activeSliderID: String?
     internal var sliderTracks: [String: CGRect] = [:]
@@ -235,6 +245,38 @@ public final class StoryKitSceneController: ZeroKitSceneController {
 
         growReliefSlider.value = Float(store.growParams.relief)
         growBrushSlider.value = store.growBrushRadius
+        holoExagSlider.value = Float(store.holoOptions.exaggeration)
+        townTimeSlider.value = Float(store.town3DOptions.timeOfDay)
+        townSunAzSlider.value = Float(store.town3DOptions.sunAzimuth)
+        townSunElSlider.value = Float(store.town3DOptions.sunElevation)
+    }
+
+    public func reset3DCamera(animated: Bool = true) {
+        let sidebarShift: Float = isSidebarCollapsed ? 0.0 : -14.0
+        if store.module == .world && store.worldCanvasMode == .holo {
+            orbitCamera.reset(
+                target: SIMD3<Float>(sidebarShift, 0, 2.0),
+                azimuth: 0.56,
+                elevation: 0.62,
+                distance: 118.0,
+                minDist: 22.0,
+                maxDist: 240.0,
+                panLimit: SIMD2<Float>(70, 55),
+                animated: animated
+            )
+        } else if store.module == .settlement && store.settlementCanvasMode == .town3d {
+            orbitCamera.reset(
+                target: SIMD3<Float>(sidebarShift * 0.75, -4.0, 5.0),
+                azimuth: 0.68,
+                elevation: 0.54,
+                distance: 102.0,
+                minDist: 10.0,
+                maxDist: 220.0,
+                panLimit: SIMD2<Float>(65, 65),
+                animated: animated
+            )
+        }
+        store.requestRedraw()
     }
 
     public func fitMapToViewport(viewportPt: CGSize, animated: Bool) {
@@ -296,6 +338,10 @@ public final class StoryKitSceneController: ZeroKitSceneController {
             store.pendingFitToSheet = false
             fitMapToViewport(viewportPt: viewportPt, animated: false)
         }
+        if store.pendingReset3DCamera {
+            store.pendingReset3DCamera = false
+            reset3DCamera(animated: false)
+        }
         if let focus = store.pendingFocusWorldGrid {
             store.pendingFocusWorldGrid = nil
             focusWorldGridPoint(gx: focus.x, gy: focus.y)
@@ -305,7 +351,11 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         let c = libraryWidthSpring.step(dt: dt)
         let p = pluginsWidthSpring.step(dt: dt)
         let d = camera.step(dt: dt)
-        return a || b || c || p || d
+        let e = orbitCamera.step(dt: dt)
+        if store.isActive3DMode && (e || isOrbiting3D || isPanning3D) {
+            elapsed3DTime += dt
+        }
+        return a || b || c || p || d || e
     }
 
     public func buildScene(ctx: RenderContext, input: ZeroKitFrameInput) {
@@ -322,6 +372,10 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         libraryWidthSpring.target = store.isLibraryOpen ? 280 : 0
         pluginsWidthSpring.target = store.isPluginsOpen ? 280 : 0
         syncSeedEditorFromStore()
+        if activeSliderID != holoExagSlider.id { holoExagSlider.value = Float(store.holoOptions.exaggeration) }
+        if activeSliderID != townTimeSlider.id { townTimeSlider.value = Float(store.town3DOptions.timeOfDay) }
+        if activeSliderID != townSunAzSlider.id { townSunAzSlider.value = Float(store.town3DOptions.sunAzimuth) }
+        if activeSliderID != townSunElSlider.id { townSunElSlider.value = Float(store.town3DOptions.sunElevation) }
 
         if store.pendingFitToSheet {
             store.pendingFitToSheet = false
@@ -385,8 +439,10 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         let barW = max(360, input.viewportPt.width - startX - rightPad)
         let barRect = CGRect(x: startX, y: topY, width: barW, height: barH)
 
+        let bright3DBackdrop = !ctx.isLightMode && store.module == .settlement && store.settlementCanvasMode == .town3d && (store.town3DOptions.style == .line || store.town3DOptions.style == .painted)
+        let barTint = bright3DBackdrop ? SIMD4<Float>(0.09, 0.10, 0.12, 0.78) : pal.glassTint
         ctx.addSoftShadow(barRect, radiusPt: 21, sigmaPt: 14, offsetYPt: 5, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.12 : 0.34), layer: .glassChrome)
-        ctx.addLiquidGlass(barRect, radiusPt: 21, tint: pal.glassTint, border: pal.glassBorder, borderWidthPt: 0.75, layer: .glassChrome)
+        ctx.addLiquidGlass(barRect, radiusPt: 21, tint: barTint, border: pal.glassBorder, borderWidthPt: 0.75, layer: .glassChrome)
 
         var x = barRect.minX + 8
         let btnY = barRect.midY - 14
@@ -512,7 +568,9 @@ public final class StoryKitSceneController: ZeroKitSceneController {
             store.isPluginsOpen.toggle()
             if store.isPluginsOpen { store.isLibraryOpen = false }
             store.requestRedraw()
-        case "tb.fit": fitMapToViewport(viewportPt: lastViewportPt, animated: true); store.requestRedraw()
+        case "tb.fit":
+            if store.isActive3DMode { reset3DCamera(animated: true) }
+            else { fitMapToViewport(viewportPt: lastViewportPt, animated: true); store.requestRedraw() }
         case "tb.roll": store.rollNewRandomSeed(); syncSeedEditorFromStore()
         case "tb.seedUndo": store.undoLastRandomSeed(); syncSeedEditorFromStore()
         case "tb.undo":
@@ -541,7 +599,17 @@ public final class StoryKitSceneController: ZeroKitSceneController {
 
         case "grp.wmode_paper": store.setWorldCanvasMode(.paper); sidebarScrollY = 0
         case "grp.wmode_areas": store.setWorldCanvasMode(.areas); sidebarScrollY = 0
+        case "grp.wmode_holo": store.setWorldCanvasMode(.holo); sidebarScrollY = 0
         case "grp.wmode_edit": store.setWorldCanvasMode(.edit); sidebarScrollY = 0
+
+        // P2 Holo 3D Controls
+        case "grp.hpal_tactical": store.holoOptions.palette = .tactical; store.requestRedraw()
+        case "grp.hpal_crimson": store.holoOptions.palette = .crimson; store.requestRedraw()
+        case "grp.hpal_phosphor": store.holoOptions.palette = .phosphor; store.requestRedraw()
+        case "grp.hpal_arctic": store.holoOptions.palette = .arctic; store.requestRedraw()
+        case "htg.labels": store.holoOptions.showLabels.toggle(); store.requestRedraw()
+        case "htg.hud": store.holoOptions.showHUD.toggle(); store.requestRedraw()
+        case "btn.reset3DCam": reset3DCamera(animated: true)
 
         // World Terrain Controls
         case "grp.source_random": store.selectWorldSource(.random); syncSlidersFromStore()
@@ -635,9 +703,22 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         case "grp.stab_style": store.settlementTab = .style; sidebarScrollY = 0; store.requestRedraw()
         case "grp.stab_regions": store.settlementTab = .regions; store.settlementRegionsMode = true; sidebarScrollY = 0; store.requestRedraw()
         case "grp.stab_stats": store.settlementTab = .stats; sidebarScrollY = 0; store.requestRedraw()
-        case "grp.smode_map": store.settlementRegionsMode = false; store.requestRedraw()
-        case "grp.smode_regions": store.settlementRegionsMode = true; store.settlementTab = .regions; store.requestRedraw()
+        case "grp.smode_map": store.setSettlementCanvasMode(.map); sidebarScrollY = 0
+        case "grp.smode_regions": store.setSettlementCanvasMode(.regions); sidebarScrollY = 0
+        case "grp.smode_town3d": store.setSettlementCanvasMode(.town3d); sidebarScrollY = 0
         case "btn.backWorld": store.returnToWorldFromSettlement(); syncSeedEditorFromStore()
+
+        // P2 Town3D Controls
+        case "grp.t3style_realistic": store.town3DOptions.style = .realistic; store.requestRedraw()
+        case "grp.t3style_painted": store.town3DOptions.style = .painted; store.requestRedraw()
+        case "grp.t3style_line": store.town3DOptions.style = .line; store.requestRedraw()
+        case "t3tg.haze": store.town3DOptions.haze.toggle(); store.requestRedraw()
+        case "t3tg.stage": store.town3DOptions.stage.toggle(); store.requestRedraw()
+        case "t3tg.labels": store.town3DOptions.showLabels.toggle(); store.requestRedraw()
+        case "t3time.dawn": store.town3DOptions.timeOfDay = 6.5; townTimeSlider.value = 6.5; store.requestRedraw()
+        case "t3time.noon": store.town3DOptions.timeOfDay = 13.5; townTimeSlider.value = 13.5; store.requestRedraw()
+        case "t3time.dusk": store.town3DOptions.timeOfDay = 18.25; townTimeSlider.value = 18.25; store.requestRedraw()
+        case "t3time.night": store.town3DOptions.timeOfDay = 22.0; townTimeSlider.value = 22.0; store.requestRedraw()
 
         // Settlement Generation Options
         case "grp.smagic_0": store.settlementParams.magic = 0; store.regenerateSettlement()
@@ -891,6 +972,10 @@ public final class StoryKitSceneController: ZeroKitSceneController {
             withUnsafeMutablePointer(to: &settleReliefSlider) { $0 },
             withUnsafeMutablePointer(to: &growReliefSlider) { $0 },
             withUnsafeMutablePointer(to: &growBrushSlider) { $0 },
+            withUnsafeMutablePointer(to: &holoExagSlider) { $0 },
+            withUnsafeMutablePointer(to: &townTimeSlider) { $0 },
+            withUnsafeMutablePointer(to: &townSunAzSlider) { $0 },
+            withUnsafeMutablePointer(to: &townSunElSlider) { $0 },
         ]
     }
 
@@ -914,6 +999,34 @@ public final class StoryKitSceneController: ZeroKitSceneController {
 
         if isPointInChrome(pointPt) {
             return false
+        }
+
+        // 2.5 Native Metal 3D Orbit / Pan / Fly-To / Landmass Picking
+        if store.isActive3DMode {
+            lastPointerPt = pointPt
+            if clickCount >= 2 {
+                if let hit = orbitCamera.intersectGroundPlane(screenPt: pointPt, viewportPt: lastViewportPt, planeY: 0.0) {
+                    orbitCamera.flyTo(groundPoint: hit, zoomFactor: 0.72)
+                    store.requestRedraw()
+                }
+                return true
+            }
+            if store.module == .world && store.worldCanvasMode == .holo,
+               !modifiers.contains(.shift),
+               let hr = store.holoRenderer,
+               let hit = orbitCamera.intersectGroundPlane(screenPt: pointPt, viewportPt: lastViewportPt, planeY: 0.0) {
+                let picked = hr.pickMassAt(worldPoint: hit)
+                if picked >= 0 {
+                    hr.selectedMassID = (hr.selectedMassID == picked) ? -1 : picked
+                    store.requestRedraw()
+                }
+            }
+            if modifiers.contains(.shift) {
+                isPanning3D = true
+            } else {
+                isOrbiting3D = true
+            }
+            return true
         }
 
         // 3. Area / Region Polygon Vertex & Label Drag Hit-Test
@@ -997,8 +1110,28 @@ public final class StoryKitSceneController: ZeroKitSceneController {
                     store.climateBrushStrength = Double(brushStrengthSlider.value) / 0.8
                 }
                 if sid == growBrushSlider.id { store.growBrushRadius = growBrushSlider.value }
+                if sid == holoExagSlider.id { store.holoOptions.exaggeration = Double(holoExagSlider.value); store.requestRedraw() }
+                if sid == townTimeSlider.id { store.town3DOptions.timeOfDay = Double(townTimeSlider.value); store.requestRedraw() }
+                if sid == townSunAzSlider.id { store.town3DOptions.sunAzimuth = Double(townSunAzSlider.value); store.requestRedraw() }
+                if sid == townSunElSlider.id { store.town3DOptions.sunElevation = Double(townSunElSlider.value); store.requestRedraw() }
                 break
             }
+            return
+        }
+        if isOrbiting3D {
+            let dx = Float(pointPt.x - lastPointerPt.x)
+            let dy = Float(pointPt.y - lastPointerPt.y)
+            lastPointerPt = pointPt
+            orbitCamera.orbit(deltaScreenX: dx, deltaScreenY: dy)
+            store.requestRedraw()
+            return
+        }
+        if isPanning3D {
+            let dx = Float(pointPt.x - lastPointerPt.x)
+            let dy = Float(pointPt.y - lastPointerPt.y)
+            lastPointerPt = pointPt
+            orbitCamera.pan(deltaScreenX: dx, deltaScreenY: dy)
+            store.requestRedraw()
             return
         }
         if let dragTarget = activePolyDrag {
@@ -1078,6 +1211,8 @@ public final class StoryKitSceneController: ZeroKitSceneController {
             return
         }
         isPanningCanvas = false
+        isOrbiting3D = false
+        isPanning3D = false
     }
 
     private func commitSliderRelease(sid: String, cancelled: Bool) {
@@ -1113,6 +1248,10 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         case settleReliefSlider.id: store.settlementParams.relief = Double(settleReliefSlider.value); store.regenerateSettlement()
         case growReliefSlider.id: store.growParams.relief = Double(growReliefSlider.value); store.resetGrow()
         case growBrushSlider.id: store.growBrushRadius = growBrushSlider.value
+        case holoExagSlider.id: store.holoOptions.exaggeration = Double(holoExagSlider.value); store.requestRedraw()
+        case townTimeSlider.id: store.town3DOptions.timeOfDay = Double(townTimeSlider.value); store.requestRedraw()
+        case townSunAzSlider.id: store.town3DOptions.sunAzimuth = Double(townSunAzSlider.value); store.requestRedraw()
+        case townSunElSlider.id: store.town3DOptions.sunElevation = Double(townSunElSlider.value); store.requestRedraw()
         default: break
         }
     }
@@ -1152,6 +1291,16 @@ public final class StoryKitSceneController: ZeroKitSceneController {
             libraryScrollY = max(0, min(libraryMaxScrollY, libraryScrollY + CGFloat(deltaY)))
             return
         }
+        if store.isActive3DMode {
+            if isDiscrete {
+                let factor: Float = deltaY < 0 ? 1.12 : (1.0 / 1.12)
+                orbitCamera.zoom(factor: factor)
+            } else {
+                orbitCamera.pan(deltaScreenX: -deltaX, deltaScreenY: -deltaY)
+            }
+            store.requestRedraw()
+            return
+        }
         if isDiscrete {
             let factor: Float = deltaY < 0 ? 1.12 : (1.0 / 1.12)
             let pivot = lastPointerPt == .zero ? CGPoint(x: viewportPt.width * 0.5, y: viewportPt.height * 0.5) : lastPointerPt
@@ -1176,6 +1325,18 @@ public final class StoryKitSceneController: ZeroKitSceneController {
             }
             return
         }
+        if store.isActive3DMode {
+            if store.module == .world && store.worldCanvasMode == .holo,
+               let hr = store.holoRenderer,
+               let hit = orbitCamera.intersectGroundPlane(screenPt: pt, viewportPt: lastViewportPt, planeY: 0.0) {
+                let hovered = hr.pickMassAt(worldPoint: hit)
+                if hr.hoveredMassID != hovered {
+                    hr.hoveredMassID = hovered
+                    store.requestRedraw()
+                }
+            }
+            return
+        }
         if store.module == .world, let gp = store.metalRenderer?.screenPointToWorldGrid(pt, camera: camera) {
             store.probeWorldAt(gridX: gp.x, gridY: gp.y)
         } else if store.module == .settlement,
@@ -1186,7 +1347,13 @@ public final class StoryKitSceneController: ZeroKitSceneController {
     }
 
     public func handlePinch(magnificationDelta: Float, centerPt: CGPoint, began: Bool, ended: Bool) {
-        camera.zoom(by: max(0.5, min(2.0, 1.0 + magnificationDelta)), aroundScreenPt: centerPt)
+        let factor = max(0.5, min(2.0, 1.0 + magnificationDelta))
+        if store.isActive3DMode {
+            orbitCamera.zoom(factor: factor)
+            store.requestRedraw()
+        } else {
+            camera.zoom(by: factor, aroundScreenPt: centerPt)
+        }
     }
 
     public func handleKeyDown(_ event: KeyEvent) -> Bool {
@@ -1200,9 +1367,18 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         }
         if event.modifiers.contains(.command) {
             switch event.characters.lowercased() {
-            case "0": fitMapToViewport(viewportPt: lastViewportPt, animated: true); return true
-            case "=", "+": camera.zoom(by: 1.25, aroundScreenPt: CGPoint(x: lastViewportPt.width * 0.5, y: lastViewportPt.height * 0.5)); return true
-            case "-": camera.zoom(by: 0.8, aroundScreenPt: CGPoint(x: lastViewportPt.width * 0.5, y: lastViewportPt.height * 0.5)); return true
+            case "0":
+                if store.isActive3DMode { reset3DCamera(animated: true) }
+                else { fitMapToViewport(viewportPt: lastViewportPt, animated: true) }
+                return true
+            case "=", "+":
+                if store.isActive3DMode { orbitCamera.zoom(factor: 1.25); store.requestRedraw() }
+                else { camera.zoom(by: 1.25, aroundScreenPt: CGPoint(x: lastViewportPt.width * 0.5, y: lastViewportPt.height * 0.5)) }
+                return true
+            case "-":
+                if store.isActive3DMode { orbitCamera.zoom(factor: 0.8); store.requestRedraw() }
+                else { camera.zoom(by: 0.8, aroundScreenPt: CGPoint(x: lastViewportPt.width * 0.5, y: lastViewportPt.height * 0.5)) }
+                return true
             case "[": isSidebarCollapsed.toggle(); return true
             case "l": store.isLibraryOpen.toggle(); return true
             case "z":
@@ -1218,6 +1394,9 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         if event.characters == " " {
             if store.module == .settlement { store.toggleSettlementTimelinePlay(); return true }
             if store.module == .grow { store.toggleGrowPlayback(); return true }
+        }
+        if event.characters.lowercased() == "r" && store.isActive3DMode {
+            reset3DCamera(animated: true); return true
         }
         if event.characters.lowercased() == "g" && store.module == .grow {
             store.rushGrowToHorizon(); return true

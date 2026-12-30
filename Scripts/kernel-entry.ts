@@ -206,6 +206,7 @@ import { boot, eager, resolveEnabled, activePlugins, requiredPlugins } from '../
 import { PLUGINS } from '../web/cartographer/src/packs/manifest'
 import { WORLD } from '../web/cartographer/src/packs/world'
 import { SETTLEMENT } from '../web/cartographer/src/packs/settlement'
+import { TOWN3D } from '../web/cartographer/src/packs/town3d'
 import { ATLAS_STYLES } from '../web/cartographer/src/packs/cartography/paper/styles'
 import {
   AtlasStyles,
@@ -252,7 +253,10 @@ import { describeAt } from '../web/cartographer/src/settlement/describe'
 import { peopleStats } from '../web/cartographer/src/settlement/people'
 import { LAND_USES, landUseStats, landUseColor } from '../web/cartographer/src/settlement/landuse'
 import { defaultRegions, type SettleRegion } from '../web/cartographer/src/settlement/regions'
-import { buildSettlementVector } from '../web/cartographer/src/render/settlementMap'
+import { buildSettlementVector, buildGroundVector } from '../web/cartographer/src/render/settlementMap'
+import { buildTown } from '../web/cartographer/src/render/town3d/massing'
+import { holoFields } from '../web/cartographer/src/render/holo/fields'
+import { HOLO_PALETTES } from '../web/cartographer/src/render/holo/palettes'
 import { GROW_VERSION, lotAtPoint, ROAD_WIDTH, WAY_ID, checkState } from '../web/cartographer/src/settlement/grow/core'
 import { addRoad, removeRoad } from '../web/cartographer/src/settlement/grow/plan'
 import { paintTerrain, placeAt, removeLot } from '../web/cartographer/src/settlement/grow/manual'
@@ -527,7 +531,7 @@ function ensureBoot(): Promise<void> {
     bootPromise = boot({
       manifests: PLUGINS,
       enabled,
-      layers: { world: WORLD, settlement: SETTLEMENT, paper: paperLayer },
+      layers: { world: WORLD, settlement: SETTLEMENT, town3d: TOWN3D, paper: paperLayer },
     }).then(() => {
       booted = true
     })
@@ -2067,15 +2071,180 @@ const StoryKitKernel = {
     return dl.toSVG()
   },
 
+  buildHoloFieldsJSON(): string {
+    if (!currentWorld) throw new Error('World not generated')
+    const t0 = g.performance.now()
+    const hf = holoFields(currentWorld)
+    g.__storykitHolo = {
+      ground: hf.ground,
+      landBlur: hf.landBlur,
+      near: hf.near,
+    }
+    const masses = hf.masses
+      .map((m, id) => ({ id, cells: m.cells, x: m.x, y: m.y, peak: m.peak, peakX: m.peakX, peakY: m.peakY }))
+      .sort((a, b) => b.cells - a.cells)
+      .slice(0, 32)
+
+    const labels: { name: string; kind: string; gx: number; gy: number; elevKm: number; importance: number }[] = []
+    for (const l of currentWorld.labels) {
+      if (l.kind === 'capital' || l.kind === 'city' || l.kind === 'peak' || l.kind === 'realm') {
+        const ix = Math.max(0, Math.min(hf.W - 1, Math.round(l.x)))
+        const iy = Math.max(0, Math.min(hf.H - 1, Math.round(l.y)))
+        labels.push({
+          name: placeName(l),
+          kind: l.kind,
+          gx: l.x,
+          gy: l.y,
+          elevKm: Math.max(0, hf.ground[iy * hf.W + ix]),
+          importance: l.kind === 'capital' ? 10 : l.kind === 'city' ? 6 : l.kind === 'peak' ? 5 : 4,
+        })
+      }
+    }
+    labels.sort((a, b) => b.importance - a.importance)
+
+    return JSON.stringify({
+      W: hf.W,
+      H: hf.H,
+      peak: hf.peak,
+      massCount: hf.masses.length,
+      masses,
+      labels: labels.slice(0, 28),
+      palettes: HOLO_PALETTES.map((p) => ({
+        id: p.id,
+        name: p.name,
+        bg: p.bg,
+        grid: p.grid,
+        sea: p.sea,
+        land: p.land,
+        accent: p.accent,
+        text: p.text,
+        fill: [p.fill[0], p.fill[1]],
+        glow: p.glow,
+      })),
+      elapsedMs: Math.round(g.performance.now() - t0),
+    })
+  },
+
+  buildTown3DJSON(groundStyleId?: string): string {
+    const st = currentSettlement
+    if (!st) throw new Error('Settlement not generated')
+    const life = currentSettlementHistory?.life ?? new Map()
+    const town = buildTown(st, life, groundStyleId)
+
+    // Merge chunk buffers into contiguous typed arrays for zero-copy Swift extraction
+    let totalVerts = 0
+    for (const c of town.chunks) totalVerts += (c.pos.length / 3) | 0
+    const bPos = new Float32Array(totalVerts * 3)
+    const bNrm = new Int8Array(totalVerts * 4)
+    const bCol = new Uint8Array(totalVerts * 4)
+    const bUv = new Float32Array(totalVerts * 3)
+    const bLife = new Float32Array(totalVerts * 3)
+    let vOff = 0
+    for (const c of town.chunks) {
+      const nv = (c.pos.length / 3) | 0
+      bPos.set(c.pos, vOff * 3)
+      bNrm.set(c.nrm, vOff * 4)
+      bCol.set(c.col, vOff * 4)
+      bUv.set(c.uv, vOff * 3)
+      bLife.set(c.life, vOff * 3)
+      vOff += nv
+    }
+
+    // Merge tall trees + low plants into unified instanced buffers
+    const nTall = town.trees.trees.count
+    const nLow = town.trees.low.count
+    const nTrees = nTall + nLow
+    const treeInst = new Float32Array(nTrees * 6)
+    const treeAttr = new Uint8Array(nTrees * 12)
+    if (nTall > 0) {
+      treeInst.set(town.trees.trees.inst.subarray(0, nTall * 6), 0)
+      treeAttr.set(town.trees.trees.attr.subarray(0, nTall * 12), 0)
+    }
+    if (nLow > 0) {
+      treeInst.set(town.trees.low.inst.subarray(0, nLow * 6), nTall * 6)
+      treeAttr.set(town.trees.low.attr.subarray(0, nLow * 12), nTall * 12)
+    }
+
+    g.__storykitTown3D = {
+      bPos,
+      bNrm,
+      bCol,
+      bUv,
+      bLife,
+      tPos: town.terrain.pos,
+      tNrm: town.terrain.nrm,
+      tNrm2: town.terrain.nrm2,
+      tCarve: town.terrain.carve,
+      tIdx: town.terrain.idx,
+      tWet: town.terrain.wet,
+      tRim: town.terrain.rim,
+      treeInst,
+      treeAttr,
+    }
+
+    const labels: { name: string; kind: string; x: number; z: number }[] = []
+    const rawLabels = [...(st.labels ?? [])]
+      .filter((l: any) => l && (l.kind === 'district' || l.kind === 'landmark'))
+      .sort((a: any, b: any) => (b.weight ?? 0) - (a.weight ?? 0))
+    for (const l of rawLabels) {
+      const textObj = (l as any).text
+      const txt =
+        (textObj && typeof textObj === 'object'
+          ? (textObj[getCurrentLang] ?? textObj.zh ?? textObj.en ?? textObj.ja)
+          : null) ?? placeName(l as any)
+      if (!txt) continue
+      labels.push({
+        name: String(txt),
+        kind: (l as any).kind ?? 'district',
+        x: (l as any).p?.[0] ?? (l as any).x ?? st.width * 0.5,
+        z: (l as any).p?.[1] ?? (l as any).y ?? st.height * 0.5,
+      })
+    }
+
+    const curPop = (currentSettlementView ?? st).stats?.population ?? st.stats?.population ?? st.params.population
+    const maxPop = st.stats?.population ?? st.params.population
+
+    return JSON.stringify({
+      width: st.width,
+      height: st.height,
+      culture: st.params.culture,
+      population: curPop,
+      maxPopulation: maxPop,
+      buildingVerts: totalVerts,
+      terrainVerts: (town.terrain.pos.length / 3) | 0,
+      terrainIndices: town.terrain.idx.length,
+      waterIndices: town.terrain.wet.length,
+      rimVerts: (town.terrain.rim.length / 3) | 0,
+      treeCount: nTrees,
+      tris: town.tris,
+      buildMs: Math.round(town.ms),
+      labels: labels.slice(0, 28),
+    })
+  },
+
+  buildTown3DGroundBinary(styleId: string): string {
+    const st = currentSettlementView ?? currentSettlement
+    if (!st) throw new Error('Settlement not generated')
+    const theme = settleThemes.get(styleId)
+    const t0 = g.performance.now()
+    const gv = buildGroundVector(st, styleId, measurer)
+    const elapsedMs = Math.round(g.performance.now() - t0)
+    return encodeDisplayListBinary(gv.color, parseHexOrRgb(theme.paper), elapsedMs, false)
+  },
+
   releaseTransientBuffers() {
     g.__storykitBinaryOps = null
     g.__storykitBinaryStrings = null
+    g.__storykitTown3D = null
+    g.__storykitHolo = null
   },
 
   releaseCaches() {
     g.__storykitBinaryOps = null
     g.__storykitBinaryStrings = null
     g.__storykitTerrainEdit = null
+    g.__storykitTown3D = null
+    g.__storykitHolo = null
   },
 }
 

@@ -27,17 +27,11 @@ struct StoryKitApp: App {
                     inspectStore.runHeadlessBootstrapSync(modeArg: modeArg)
                     canvas.renderHooks = CompositorRenderHooks(
                         preGlass: { pass in
-                            guard let renderer = inspectStore.metalRenderer else { return 0 }
                             let vpPt = CGSize(
                                 width: CGFloat(pass.viewportPx.x) / CGFloat(max(1.0, pass.scale)),
                                 height: CGFloat(pass.viewportPx.y) / CGFloat(max(1.0, pass.scale))
                             )
-                            return renderer.encodePreGlass(
-                                pass: pass,
-                                camera: inspectScene.camera,
-                                viewportPt: vpPt,
-                                isLightMode: inspectStore.isLightMode
-                            )
+                            return inspectStore.encodePreGlass(pass: pass, sceneController: inspectScene, viewportPt: vpPt)
                         }
                     )
                 }

@@ -1,7 +1,7 @@
 # StoryKit 原生架构（ZeroKit + Metal + Cartographer 无头内核）开发交接文档
 
 - **当前分支**：`feat/zerokit-native`（基于 `main`；`web/cartographer` 上游 submodule 与同级 `../ZeroKit` 均保持 0 改动）
-- **当前阶段**：**方案 A · P1.5（触摸板自然滚动 + 2D 自由漫游 + 全量 2D 功能与实时专题编辑对齐）已完成并通过验收，待进入 P2**
+- **当前阶段**：**方案 A · P2（Metal 原生 3D 聚落沙盘 `town3d` + 3D 全息投影台 `holo`）已完成并通过视觉与不变量验收，待进入 P3**
 - **本地依赖**：同级目录 `../ZeroKit`（SwiftPM 本地包，已升级至 `v2.0.0+` / `d655663` 纯净上游，引入 `ZeroKitCore`、`ZeroKitMac`、`ZeroKitUI`）
 - **编译环境**：macOS 14.0+ / Swift 6.0+（`SWIFT_STRICT_CONCURRENCY: complete`）/ XcodeGen / Node + Vite 8（复用 `web/cartographer/node_modules`）
 
@@ -12,18 +12,19 @@
 应用已彻底移除 `WKWebView`、`Vue` 与 `Three.js` 依赖，采用三层单进程原生架构：
 
 ```text
-Cartographer Pure TS Kernel (1.3 MB / 165 modules IIFE, zero DOM/Three.js)
+Cartographer Pure TS Kernel (1.6 MB / 224 modules IIFE, zero DOM/Three.js)
         │  Apple JavaScriptCore (独立后台 JSVirtualMachine + FTL JIT)
-        │  ① 零拷贝 TypedArray 指针 (JSObjectGetTypedArrayBytesPtr) → 地形/气候/大洲场缓冲
-        │  ② 紧凑二进制 DisplayList 指令流 (4 种 Opcode) → 流式光栅化
+        │  ① 零拷贝 TypedArray 指针 (JSObjectGetTypedArrayBytesPtr) → 地形/气候/大洲/全息/Town3D 网格与植被缓冲
+        │  ② 紧凑二进制 DisplayList 指令流 (4 种 Opcode) → 2D 地图 & 3D 地表纹理流式光栅化
         ▼
-Native Swift + Metal 渲染层 (MapMetalRenderer + VectorDisplayListRasterizer)
+Native Swift + Metal 渲染层 (MapMetalRenderer + HoloMetalRenderer + Town3DMetalRenderer + OrbitCamera3D)
         │  ① ComputeKernel (storykitTerrainReliefKernel) <1 ms 晕渲/雕刻 + 7 种编辑专题底图
-        │  ② CoreGraphics + CoreText 单遍二进制流式光栅化 → 共享 MTLTexture
-        │  ③ ShaderEffect 注入 ZeroKitCanvasView.renderHooks.preGlass
+        │  ② 原生深度缓冲 Metal 3D 管线（全息 4 配色投影台 + 聚落 3 画风/昼夜/14 树种实例化/动态水面）
+        │  ③ CoreGraphics + CoreText 单遍二进制流式光栅化 → 共享 MTLTexture（含 mipmap）
+        │  ④ ShaderEffect / 自定义 RenderCommandEncoder 注入 ZeroKitCanvasView.renderHooks.preGlass
         ▼
 ZeroKit 1-NSView Direct-to-Metal UI (StoryKitSceneController + StoryKitPageAdapter)
-        └─ 共享 6-mip Liquid Glass 模糊金字塔折射底层实时地图，AppKit 2D 自由漫游 + NSTextInputClient，0 Hz 闲置停帧
+        └─ 共享 6-mip Liquid Glass 模糊金字塔折射底层 2D/3D 实时地图，AppKit 2D/3D 自由漫游 + NSTextInputClient，0 Hz 闲置停帧
 ```
 
 ---
@@ -36,8 +37,9 @@ ZeroKit 1-NSView Direct-to-Metal UI (StoryKitSceneController + StoryKitPageAdapt
   - 世界：`prepareEarth` / `generateWorldJSON`（含 `editableLabels`、完整城市列表、人文摘要与地质统计）/ `buildWorldDisplayListBinary`（含 `hachures`/`includeFurniture` 图框装饰/`political: realms|cultures`/`areas`）/ `exportWorldSVG` / 气候笔刷（`applyClimateBrushJSON`/`clearClimateEdits`）/ 大洲（`autoContinentsJSON`/复用上游 `floodLand` 的 `applyContinentBrushJSON`/`renameContinentJSON`/`deleteContinentJSON`）/ 地理区域（`get/reset/add/update/deleteWorldAreaJSON`）/ 自定义地点（`add/rename/delete/movePlaceJSON`）/ 定稿地形（`freezeWorldTerrainJSON`）/ 草图规划（`init/paint/clearWorldSketchJSON`）/ 一键清空编辑（`clearAllWorldEditsJSON`）/ 悬停探针（`probeWorldJSON`）/ 城镇卡片与继承（`placeCardJSON`）/ 完整编辑序列化（`export/importWorldEditsJSON`）
   - 聚落：`generateSettlementJSON`（含全部生成参数、要素计数、区划统计、职业分布、默认区域）/ `initSettlementHistoryJSON` / `seekSettlementHistoryJSON` / `probeSettlementJSON` / `reset/add/update/deleteSettlementRegionJSON` / `buildSettlementDisplayListBinary`（修复 `view: 'map'|'zoning'`、`contours`、`ornaments`、`hidden`、`regions`）/ `exportSettlementSVG`
   - 生长：`initGrowJSON`（含 `flat` 空白平地与中文化用房/道路统计）/ `stepGrowJSON` / `rushGrowToHorizonJSON` / `setGrowHorizonJSON` / 手动绘制（`growAddRoadJSON`/`growPlaceAtJSON`/`growPaintTerrainJSON`/`growSelectAtJSON`/`growRemoveLotJSON`/`growRemoveRoadJSON`/`growRemoveAtJSON`）/ 快照序列化（`growExportStateJSON`/`growImportStateJSON`）/ `buildGrowDisplayListBinary` / `exportGrowSVG`
-  - `releaseTransientBuffers` / `releaseCaches`
-- `Scripts/build-kernel.mjs`：直接调用 `web/cartographer/node_modules` 中的 Vite 8 构建单文件 IIFE 至 `StoryKit/Resources/kernel/cartographer-kernel.js`（165 模块 / 1306.8 KB，完全 tree-shake 掉 `three` 与 `aerial/`）。
+  - 3D 几何与场数据（P2，零 `three` 依赖）：在 `ensureBoot()` 挂入 `packs/town3d`（全部文明建筑套件），新增 `buildHoloFieldsJSON`（调用 `render/holo/fields.ts` 输出高程/海岸模糊/陆块 ID 缓冲与 3D 城市山峰标注）、`buildTown3DJSON`（调用 `render/town3d/massing.ts` 输出建筑体块/城防/桥/码头/地形网格/水面下标/底座边缘/14 树种实例缓冲与街区地标标注）及 `buildTown3DGroundBinary`（调用 `buildGroundVector` 供 Metal 生成带 mipmap 的 3D 地表纹理）
+  - `releaseTransientBuffers` / `releaseCaches`（同时清理 `__storykitTown3D` 与 `__storykitHolo` 临时缓冲）
+- `Scripts/build-kernel.mjs`：直接调用 `web/cartographer/node_modules` 中的 Vite 8 构建单文件 IIFE 至 `StoryKit/Resources/kernel/cartographer-kernel.js`（224 模块 / 1602.8 KB，完全 tree-shake 掉 `three` 与 `aerial/`）。
 
 ### 2.2 原生内核桥接与持久化
 - `StoryKit/Models/KernelModels.swift`：全部 `Codable, Sendable` 模型，涵盖基础参数与 P1.5 全量模型（`WorldLabelModel`、`EditorBaseView`、`WorldInspectorTab`/`WorldCanvasMode`/`WorldBrushTool`、`SettlementInspectorTab`、`GrowInspectorTab`/`GrowTool`、`PluginInfoModel`、`FeatureDefModel`、`LandUseDefModel`、`WorldHumanSummary`、`WorldContinentInfo`、`WorldAreaModel`、`ProbeCardModel`、`PlaceCardModel`、`SettlementLandUseStat`/`SettlementPeopleStat`/`SettlementRegionModel`/`SettlementHistoryInfo`、`GrowUseStat`/`GrowRoadStat`/`GrowSelectionModel`/`GrowActionResult`/`ContinentBrushResult`）；`WorldFieldData` 新增 `temperature`/`precipitation` 场；`StoryKitProjectDocument` 新增 `worldEditsJSON`/`growStateJSON`/`disabledPlugins`。
@@ -59,6 +61,9 @@ ZeroKit 1-NSView Direct-to-Metal UI (StoryKitSceneController + StoryKitPageAdapt
   - `storykitTerrainReliefKernel`（`ComputeKernel`）：读取零拷贝 `elevation`/`water`/`biome`/`coastDist`/`realm`/`editDelta`/`temperature`/`precipitation`/`tempDelta`/`rainDelta`/`region` 统一内存缓冲，在 GPU 上按 9 种纸图风格实时计算 Imhof 晕渲、水深涟漪、海拔等高线、政区着色与纸纹；同时精确移植 Cartographer 编辑视图的 **7 种专题底图**（`editorThematicMode 0..6`：纸图、海拔 `ELEV_RAMP`+等高线、气温 `TEMP_RAMP`+等温线、降水 `RAIN_RAMP`、生物群系、大洲 `REGION_COLORS`、陆海草图遮罩）。
   - `storykitMapViewportFragment`（`ShaderEffect`，挂接于 `renderHooks.preGlass`）：渲染工作室点阵底板、纸面投影、GPU 地形与矢量叠加层合成（编辑专题模式按 `hideVectorOverlay` 自动切换为纯 GPU 专题图）、以及实时笔刷预览圆环。
   - 提供 `updateLiveClimateDelta`、`updateLiveRegions` 120 Hz 实时 GPU 预览更新，以及双向坐标投影（`worldGridToScreen`、`screenPointToMapMeters`、`mapMetersToScreen`）。
+- `StoryKit/Metal/OrbitCamera3D.swift`：共享 120 Hz 阻尼 3D 轨道相机（Metal 右手裁剪空间 `z ∈ [0, 1]`），支持左键轨道旋转、双指/Shift 拖拽地平面平移、捏合/滚轮缩放、双击地面射线检测平滑飞近、3D→2D 屏幕标注投影与 `R`/`Cmd+0` 重置，静止自动回落 0 Hz。
+- `StoryKit/Metal/HoloMetalRenderer.swift`：世界 3D 全息投影台渲染器（支持 `.bgra8Unorm` 与 `.rgba16Float` 动态管线缓存与懒加载 `.depth32Float` 私有深度缓冲，切离即释放）：高密位移网格 + 卫星像素块明暗 + 等高/等深线 + 海面点阵 + 海岸辉光 + 崖壁侧发光 + 镂空投影台网格 + 线框标尺盒 + 4 套 Cartographer 官方配色（战术/警戒/雷达/极地）+ 单击/悬停陆块锁定高亮。
+- `StoryKit/Metal/Town3DMetalRenderer.swift`：聚落 3D 沙盘渲染器（同样支持动态像素格式缓存与切离即释放）：程序化建筑着色（瓦/石/砖/木构/和式/金属/鎏金/门窗昼夜亮灯、与聚落时间轴 120 Hz 同步生卒显隐）、下刻地形+带 mipmap 地表贴图+木质/线稿底座展台、14 种程序化树种按种分批实例化（≤14 draw calls）、动态波纹菲涅尔水面、完整 24h 日月昼夜循环与 3 种官方画风（写实 / 彩绘水彩墨线 / 线稿排线与夜间蓝图）。
 
 ### 2.4 ZeroKit 界面与宿主工程（P1.5 模块化全量 2D 交互）
 - `StoryKit/Scene/StoryKitState.swift` + `StoryKit/Scene/StoryKitState+P15.swift`：中央状态管理（异步生成取消令牌、三模块切换、世界 5-Tab / 气候与大洲笔刷实时 GPU 预览 / 地理区域 / 草图 / 定稿 / 探针 / PlaceCard 进聚落 / 标注拖拽 / Undo-Redo、聚落 5-Tab / 要素计数 / 成长时间轴 / 区域编辑 / 探针、生长 2-Tab / 手绘工具 / 播放倍速 / Undo-Redo、插件重载、`.storykit` 含完整编辑持久化、`--mode world_nature|world_human|world_appearance` 无头切页钩子）。
@@ -75,19 +80,19 @@ ZeroKit 1-NSView Direct-to-Metal UI (StoryKitSceneController + StoryKitPageAdapt
 
 ## 3. 实测验收基线
 
-Release 构建产物：`/tmp/StoryKitDerivedData/Build/Products/Release/StoryKit.app`（整包 **12 MB** = 7.8 MB 二进制 + 1.3 MB 内核（165 模块 / 1306.8 KB）+ 1.9 MB 地球 15′ 数据 + 0.5 MB 图标与资源）。
+Release 构建产物：`/tmp/StoryKitDerivedData/Build/Products/Release/StoryKit.app`（整包 **12 MB** = 8.3 MB 二进制 + 1.6 MB 内核（224 模块 / 1602.8 KB）+ 1.9 MB 地球 15′ 数据 + 0.5 MB 图标与资源）。
 
-升级至 ZeroKit `v2.0.0+`（`d655663`）并完成视觉自检后，无头 Metal 自动化回归覆盖深/浅色 7 组场景（`world` / `world` 浅色 / `world_nature` / `earth` / `settlement` / `grow` / 编辑态 `grp.wmode_edit`），**全部通过 5/5 ZeroKit 不变量（`allPassed: true`、`failures: 0`，CPU 帧编码 `0.15–0.20 ms`）**，截图核验无截断、无重叠、编辑标注严格裁剪在地图框内。
-
-下表保留核心渲染管线的物理内存基线（`phys_footprint`）：
+P2 完成并升级至 ZeroKit `v2.0.0+`（`d655663`）后，无头 Metal 自动化回归覆盖 2D 与 3D 全部核心场景（`world` / `settlement` / `holo` / `holo_crimson` / `town3d` 写实 / `town3d_painted` 彩绘 / `town3d_line` 线稿 / `town3d_night` 夜景），**全部通过 5/5 ZeroKit 不变量（`allPassed: true`、`failures: 0`，CPU 帧编码 `0.15–0.40 ms`）**，视觉自检全部通过（无 HUD 碰撞、夜景暖窗清晰、线稿底座无伪影、3D 街区/地标胶囊正常、白纸背景顶栏对比度锐利）。
 
 | 场景 | 实测物理内存 (`phys_footprint`) | CPU 帧编码 | ZeroKit 不变量 |
 | --- | ---: | ---: | :---: |
 | 启动空载基线（ZeroKit + Metal UI） | **37 MB** | — | — |
-| 世界地图（`--mode world`, 512×320） | **221 MB** | 0.14–0.61 ms | 5/5 通过 |
-| 真实地球（`--mode earth`, 768×303, 1507 河） | **351 MB** | 0.15 ms | 5/5 通过 |
-| 聚落地图（`--mode settlement`, 4000 人） | **191 MB** | 0.15 ms | 5/5 通过 |
-| 村落生长（`--mode grow`, 57 步） | **202 MB** | 0.17 ms | 5/5 通过 |
+| 世界地图（`--mode world`, 512×320） | **221 MB** | 0.19 ms | 5/5 通过 |
+| 世界 3D 全息（`--mode holo`, 战术/警戒） | **~240 MB** | 0.15 ms | 5/5 通过 |
+| 真实地球（`--mode earth`, 768×303, 1507 河） | **351 MB** | 0.17 ms | 5/5 通过 |
+| 聚落地图（`--mode settlement`, 4000 人） | **191 MB** | 0.16 ms | 5/5 通过 |
+| 聚落 3D 沙盘（`--mode town3d` 写实/彩绘/线稿/夜景） | **~372 MB** | 0.19–0.40 ms | 5/5 通过 |
+| 村落生长（`--mode grow`, 57 步） | **202 MB** | 0.16 ms | 5/5 通过 |
 
 ---
 
@@ -119,6 +124,14 @@ APP=/tmp/StoryKitDerivedData/Build/Products/Release/StoryKit.app/Contents/MacOS/
 "$APP" --agent-inspect --mode world --size 1280x800 --scale 2 --dark --assert-invariants \
   --actions '[{"op":"click","id":"grp.wmode_edit"},{"op":"step","frames":3},{"op":"click","id":"grp.cbrush_warm"},{"op":"step","frames":4}]' \
   --screenshot /tmp/storykit-edit-temp.png
+
+# 6. P2 3D 全息与 3D 聚落沙盘（写实/彩绘/线稿/夜景）回归
+"$APP" --agent-inspect --mode holo           --size 1280x800 --scale 2 --dark --assert-invariants --screenshot /tmp/storykit-holo.png
+"$APP" --agent-inspect --mode holo_crimson   --size 1280x800 --scale 2 --dark --assert-invariants --screenshot /tmp/storykit-holo-crimson.png
+"$APP" --agent-inspect --mode town3d         --size 1280x800 --scale 2 --dark --assert-invariants --screenshot /tmp/storykit-town3d.png
+"$APP" --agent-inspect --mode town3d_painted --size 1280x800 --scale 2 --dark --assert-invariants --screenshot /tmp/storykit-town3d-painted.png
+"$APP" --agent-inspect --mode town3d_line    --size 1280x800 --scale 2 --dark --assert-invariants --screenshot /tmp/storykit-town3d-line.png
+"$APP" --agent-inspect --mode town3d_night   --size 1280x800 --scale 2 --dark --assert-invariants --screenshot /tmp/storykit-town3d-night.png
 ```
 
 ---
@@ -146,12 +159,7 @@ APP=/tmp/StoryKitDerivedData/Build/Products/Release/StoryKit.app/Contents/MacOS/
 
 ---
 
-## 6. 下一阶段待办路线（P2 → P3 → 收尾）
-
-### P2：Metal 原生 3D 聚落沙盘（`town3d`）+ 3D 全息视图（`holo`）
-1. **内核扩展**：在 `Scripts/kernel-entry.ts` 引入 `packs/town3d`（注意仅保留纯数据套件，避免拉入 `three`）与 `render/town3d/{massing,mesh}.ts`，暴露 `buildTown3DBuffers()` 直接输出 `pos`/`nrm`/`col`/`uv`/`ids` TypedArray（零拷贝传 Swift，并在 Swift 侧做索引化与半精度压缩，将单城顶点显存降至约 1/4）。
-2. **Metal 3D 渲染器**：新增 `StoryKit/Metal/Town3DMetalRenderer.swift`，在 `preGlass` Hook 内创建深度缓冲与 MSAA/单采样渲染目标（切回 2D 立即释放并标 `.volatile`），用 MSL 移植 `buildingShader.ts`、`treeShader.ts`、`ground.ts` 及 3 种画风（写实/彩绘/线稿），实现轨道相机 `CameraRig`（旋转/俯仰/缩放/双击飞行）。
-3. **全息视图（`holo`）**：基于现有 `WorldFieldData` 地形场，用 Metal 3D 网格 + 全息等高线/国界发光着色器在 `preGlass` 渲染，切换成本极低。
+## 6. 下一阶段待办路线（P3 → 收尾）
 
 ### P3：Metal 原生 3D 世界鸟瞰沙盘（`aerial`）
 1. 移植 `render/aerial/` 核心管线至 MSL：高度图位移地形网格 + 昼夜天光（`daylight.ts`）+ 软阴影（按画质控制 Shadow Map 上限 ≤2048/4096，切离 3D 立即释放）+ 大气散射/水体反射 + 实例化微缩城镇/树林（`miniatures.ts`）。
