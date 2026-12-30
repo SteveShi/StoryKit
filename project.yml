@@ -6,23 +6,48 @@ options:
   xcodeVersion: "16.0"
   defaultConfig: Release
 
+packages:
+  ZeroKit:
+    path: ../ZeroKit
+
 settings:
   SWIFT_VERSION: "6.0"
   MACOSX_DEPLOYMENT_TARGET: "14.0"
   PRODUCT_NAME: StoryKit
   GENERATE_INFOPLIST_FILE: YES
-  CURRENT_PROJECT_VERSION: 3
-  MARKETING_VERSION: "1.1.0"
+  CURRENT_PROJECT_VERSION: 4
+  MARKETING_VERSION: "2.0.0-alpha.1"
 
 targets:
   StoryKit:
     type: application
     platform: macOS
+    dependencies:
+      - package: ZeroKit
+        product: ZeroKitCore
+      - package: ZeroKit
+        product: ZeroKitMac
+      - package: ZeroKit
+        product: ZeroKitRecipes
+      - sdk: JavaScriptCore.framework
+      - sdk: Metal.framework
+      - sdk: QuartzCore.framework
+      - sdk: CoreText.framework
+      - sdk: CoreGraphics.framework
+      - sdk: libz.tbd
     sources:
       - path: StoryKit
         excludes:
           - "Resources/web"
-      - path: StoryKit/Resources/web
+          - "Resources/kernel"
+          - "Resources/earth"
+          - "Bridge"
+          - "Views/StoryKitWebView.swift"
+          - "StoryKit.entitlements"
+      - path: StoryKit/Resources/kernel
+        type: folder
+        buildPhase: resources
+      - path: StoryKit/Resources/earth
         type: folder
         buildPhase: resources
     settings:
@@ -33,6 +58,7 @@ targets:
       SWIFT_STRICT_CONCURRENCY: complete
       COMBINE_HIDPI_IMAGES: YES
       ENABLE_HARDENED_RUNTIME: YES
+      CODE_SIGN_ENTITLEMENTS: StoryKit/StoryKit.entitlements
       INFOPLIST_KEY_CFBundleDisplayName: "StoryKit"
       INFOPLIST_KEY_NSHumanReadableCopyright: "Copyright © 2026 Steve Shi. All rights reserved."
       INFOPLIST_KEY_CFBundleDocumentTypes:

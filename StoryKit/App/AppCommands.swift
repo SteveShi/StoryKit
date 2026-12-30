@@ -1,47 +1,49 @@
 import SwiftUI
 
 public struct AppCommands: Commands {
-    @ObservedObject public var bridge: StoryKitBridge
+    @ObservedObject public var store: StoryKitStore
+    public let sceneController: StoryKitSceneController
     @Binding public var showWhatsNew: Bool
 
-    public init(bridge: StoryKitBridge, showWhatsNew: Binding<Bool>) {
-        self.bridge = bridge
+    public init(store: StoryKitStore, sceneController: StoryKitSceneController, showWhatsNew: Binding<Bool>) {
+        self.store = store
+        self.sceneController = sceneController
         self._showWhatsNew = showWhatsNew
     }
 
     public var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button(String(localized: "storykit.menu.new_world")) {
-                bridge.triggerNewWorld()
+                store.rollNewRandomSeed()
             }
             .keyboardShortcut("n", modifiers: .command)
 
             Button(String(localized: "storykit.menu.open")) {
-                bridge.handleOpenFileDialog()
+                store.openProjectDialog()
             }
             .keyboardShortcut("o", modifiers: .command)
         }
 
         CommandGroup(after: .saveItem) {
             Button(String(localized: "storykit.menu.save")) {
-                bridge.triggerExportProject()
+                store.saveProjectDialog()
             }
             .keyboardShortcut("s", modifiers: .command)
 
             Divider()
 
             Button(String(localized: "storykit.menu.quick_export")) {
-                bridge.triggerDefaultExportMap()
+                store.exportDefaultMap()
             }
             .keyboardShortcut("e", modifiers: .command)
 
             Menu(String(localized: "storykit.menu.export_map")) {
                 Button(String(localized: "storykit.menu.export_png")) {
-                    bridge.triggerExportMap(format: "png")
+                    store.exportPNG()
                 }
 
                 Button(String(localized: "storykit.menu.export_svg")) {
-                    bridge.triggerExportMap(format: "svg")
+                    store.exportSVG()
                 }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
             }

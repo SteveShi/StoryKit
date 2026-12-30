@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 public struct SettingsView: View {
-    @ObservedObject public var bridge: StoryKitBridge
+    @ObservedObject public var store: StoryKitStore
 
     @AppStorage("atlasStyle") private var atlasStyle = "physical"
     @AppStorage("locale") private var locale = "zh-CN"
@@ -12,8 +12,8 @@ public struct SettingsView: View {
     @AppStorage("defaultExportFormat") private var defaultExportFormat = "png"
     @AppStorage("defaultExportDirectory") private var defaultExportDirectory = ""
 
-    public init(bridge: StoryKitBridge) {
-        self.bridge = bridge
+    public init(store: StoryKitStore) {
+        self.store = store
     }
 
     public var body: some View {
@@ -35,14 +35,13 @@ public struct SettingsView: View {
         }
         .frame(width: 480, height: 320)
         .padding(20)
-        .onChange(of: atlasStyle) { bridge.syncPreferences() }
-        .onChange(of: locale) { bridge.syncPreferences() }
-        .onChange(of: quality) { bridge.syncPreferences() }
-        .onChange(of: dayCycle) { bridge.syncPreferences() }
-        .onChange(of: shadowSoftness) { bridge.syncPreferences() }
+        .onChange(of: atlasStyle) { store.syncFromSettings() }
+        .onChange(of: locale) { store.syncFromSettings() }
+        .onChange(of: quality) { store.syncFromSettings() }
+        .onChange(of: dayCycle) { store.syncFromSettings() }
+        .onChange(of: shadowSoftness) { store.syncFromSettings() }
     }
 
-    // MARK: - General Tab
     private var generalTab: some View {
         Form {
             Picker(String(localized: "storykit.settings.default_style"), selection: $atlasStyle) {
@@ -70,7 +69,6 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: - Graphics Tab
     private var graphicsTab: some View {
         Form {
             Picker(String(localized: "storykit.settings.quality"), selection: $quality) {
@@ -93,7 +91,6 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: - Export Tab
     private var exportTab: some View {
         Form {
             VStack(alignment: .leading, spacing: 8) {
