@@ -5,6 +5,7 @@ import Foundation
 @MainActor
 public final class NativeLibraryStore {
     public private(set) var entries: [LibraryEntry] = []
+    public let directoryURL: URL
     private let fileURL: URL
 
     public init() {
@@ -12,6 +13,7 @@ public final class NativeLibraryStore {
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         let dir = appSupport.appendingPathComponent("StoryKit/Library", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        self.directoryURL = dir
         self.fileURL = dir.appendingPathComponent("index.json")
         load()
     }

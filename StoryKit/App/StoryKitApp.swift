@@ -52,12 +52,23 @@ struct StoryKitApp: App {
         sceneController = StoryKitSceneController(store: s)
     }
 
+    private var effectiveColorScheme: ColorScheme? {
+        switch store.appearanceMode {
+        case "light": return .light
+        case "dark": return .dark
+        default: return nil
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView(store: store, sceneController: sceneController)
                 .frame(minWidth: 960, minHeight: 640)
+                .preferredColorScheme(effectiveColorScheme)
                 .sheet(isPresented: $showWhatsNew) {
                     WhatsNewSheetView()
+                        .environment(\.locale, store.appLocale)
+                        .preferredColorScheme(effectiveColorScheme)
                 }
         }
         .windowStyle(.hiddenTitleBar)
@@ -67,6 +78,8 @@ struct StoryKitApp: App {
 
         Settings {
             SettingsView(store: store)
+                .environment(\.locale, store.appLocale)
+                .preferredColorScheme(effectiveColorScheme)
         }
     }
 }

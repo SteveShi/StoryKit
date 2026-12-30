@@ -31,6 +31,7 @@ public final class StoryKitStore: ObservableObject {
     public var activePresetID: String = "continent"
     public var language: String
     public var isLightMode: Bool = false
+    @Published public var appearanceMode: String = "system"
     public var isLibraryOpen: Bool = false
     public var isPluginsOpen: Bool = false
     public var disabledPlugins: Set<String> = []
@@ -212,6 +213,9 @@ public final class StoryKitStore: ObservableObject {
         }
         if town3DRenderer == nil {
             town3DRenderer = try? Town3DMetalRenderer(device: device)
+        }
+        if autoBoot && canvas != nil {
+            applyAppearanceMode()
         }
         if autoBoot && catalog == nil && activeTask == nil {
             startInitialBoot()
@@ -450,14 +454,100 @@ public final class StoryKitStore: ObservableObject {
         }
     }
 
+    public var appLocale: Locale {
+        switch language {
+        case "zh": return Locale(identifier: "zh-Hans")
+        case "ja": return Locale(identifier: "ja")
+        default: return Locale(identifier: "en")
+        }
+    }
+
+    public func applyAppearanceMode() {
+        switch appearanceMode {
+        case "light":
+            NSApp?.appearance = NSAppearance(named: .aqua)
+            isLightMode = true
+        case "dark":
+            NSApp?.appearance = NSAppearance(named: .darkAqua)
+            isLightMode = false
+        default:
+            NSApp?.appearance = nil
+            let eff = (canvasView?.effectiveAppearance ?? NSApp?.effectiveAppearance)?.bestMatch(from: [.aqua, .darkAqua])
+            isLightMode = (eff == .aqua)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.appearanceMode == "system", let canvas = self.canvasView else { return }
+                let liveEff = (canvas.window?.effectiveAppearance ?? NSApp?.effectiveAppearance)?.bestMatch(from: [.aqua, .darkAqua])
+                let light = (liveEff == .aqua)
+                if self.isLightMode != light || canvas.isLightMode != light {
+                    self.isLightMode = light
+                    canvas.isLightMode = light
+                    canvas.requestRender(immediateWake: true)
+                }
+            }
+        }
+        if let canvas = canvasView {
+            canvas.isLightMode = isLightMode
+            canvas.requestRender(immediateWake: true)
+        }
+    }
+
     public func applyUserDefaultsToParams() {
         let defaults = UserDefaults.standard
-        let quality = defaults.string(forKey: "quality") ?? "high"
-        switch quality {
-        case "low": worldParams.width = 512
-        case "medium": worldParams.width = 768
-        default: worldParams.width = 768
+        appearanceMode = defaults.string(forKey: "appearanceMode") ?? "system"
+        if let savedWidth = defaults.object(forKey: "defaultWorldWidth") as? Int,
+           [512, 768, 1024, 1536].contains(savedWidth) {
+            worldParams.width = savedWidth
+        } else if let quality = defaults.string(forKey: "quality") {
+            switch quality {
+            case "low": worldParams.width = 512
+            case "medium": worldParams.width = 768
+            default: worldParams.width = 1024
+            }
         }
+        if let savedPipe = defaults.string(forKey: "defaultPipelineMode"),
+           let mode = WorldRenderPipelineMode(rawValue: savedPipe) {
+            pipelineMode = mode
+        }
+        if let savedSettle = defaults.string(forKey: "defaultSettleTheme"), !savedSettle.isEmpty {
+            settleTheme = savedSettle
+        }
+        if let savedFont = defaults.string(forKey: "defaultFontPreset"), !savedFont.isEmpty {
+            atlasOpts.fontPreset = savedFont
+        }
+        if defaults.object(forKey: "defaultOrnaments") != nil {
+            let orn = defaults.bool(forKey: "defaultOrnaments")
+            atlasOpts.ornaments = orn
+            settleOpts.ornaments = orn
+        }
+        if defaults.object(forKey: "defaultContours") != nil {
+            atlasOpts.contours = defaults.bool(forKey: "defaultContours")
+        }
+        if defaults.object(forKey: "defaultGraticule") != nil {
+            atlasOpts.graticule = defaults.bool(forKey: "defaultGraticule")
+        }
+        if let lookRaw = defaults.string(forKey: "defaultAerialLook"),
+           let look = AerialLookID(rawValue: lookRaw) {
+            aerialOptions.look = look
+        }
+        if defaults.object(forKey: "aerialClouds") != nil {
+            aerialOptions.clouds = defaults.bool(forKey: "aerialClouds")
+        }
+        if defaults.object(forKey: "aerialHaze") != nil {
+            aerialOptions.haze = defaults.bool(forKey: "aerialHaze")
+        }
+        if defaults.object(forKey: "aerialMiniatures") != nil {
+            aerialOptions.miniatures = defaults.bool(forKey: "aerialMiniatures")
+        }
+        aerialOptions.dayCycle = defaults.bool(forKey: "dayCycle")
+        if let holoRaw = defaults.string(forKey: "defaultHoloPalette"),
+           let pal = HoloPaletteID(rawValue: holoRaw) {
+            holoOptions.palette = pal
+        }
+        if let townRaw = defaults.string(forKey: "defaultTown3DStyle"),
+           let st = Town3DStyleMode(rawValue: townRaw) {
+            town3DOptions.style = st
+        }
+        applyAppearanceMode()
         applyPreferencesToRenderer()
     }
 
@@ -465,6 +555,7 @@ public final class StoryKitStore: ObservableObject {
         let defaults = UserDefaults.standard
         let softness = defaults.object(forKey: "shadowSoftness") != nil ? Float(defaults.double(forKey: "shadowSoftness")) : 3.0
         let dayCycle = defaults.bool(forKey: "dayCycle")
+        aerialOptions.dayCycle = dayCycle
         metalRenderer?.shadowSoftness = softness
         metalRenderer?.sunAngleRad = dayCycle ? 1.15 : 0.785
         metalRenderer?.showContours = atlasOpts.contours
@@ -480,7 +571,15 @@ public final class StoryKitStore: ObservableObject {
         let defaults = UserDefaults.standard
         let newLang = Self.mappedLang(from: defaults.string(forKey: "locale") ?? "zh-CN")
         let newStyle = defaults.string(forKey: "atlasStyle") ?? "physical"
+        let newSettleTheme = defaults.string(forKey: "defaultSettleTheme") ?? settleTheme
+        let newFont = defaults.string(forKey: "defaultFontPreset") ?? atlasOpts.fontPreset
+        let newPipe = defaults.string(forKey: "defaultPipelineMode").flatMap(WorldRenderPipelineMode.init(rawValue:)) ?? pipelineMode
         let oldWidth = worldParams.width
+        let oldOrnaments = atlasOpts.ornaments
+        let oldContours = atlasOpts.contours
+        let oldGraticule = atlasOpts.graticule
+        let oldFont = atlasOpts.fontPreset
+
         applyUserDefaultsToParams()
 
         if newLang != language {
@@ -490,12 +589,73 @@ public final class StoryKitStore: ObservableObject {
         if newStyle != atlasStyle {
             selectAtlasStyle(newStyle)
         }
+        if newSettleTheme != settleTheme {
+            settleTheme = newSettleTheme
+            if module == .settlement && settlementSummary != nil {
+                rebuildSettlementVectorOverlay()
+            }
+        }
+        if newPipe != pipelineMode {
+            setPipelineMode(newPipe)
+        }
+        if newFont != oldFont {
+            atlasOpts.fontPreset = oldFont
+            selectFontPreset(newFont)
+        }
         if oldWidth != worldParams.width && module == .world {
             clearTerrainEdits(regenerate: false)
             regenerateWorld()
+            return
+        }
+        let ornamentsChanged = (oldOrnaments != atlasOpts.ornaments) || (oldContours != atlasOpts.contours) || (oldGraticule != atlasOpts.graticule)
+        if ornamentsChanged {
+            if module == .world && worldSummary != nil {
+                rebuildWorldVectorOverlay()
+            } else if module == .settlement && settlementSummary != nil {
+                rebuildSettlementVectorOverlay()
+            }
         } else {
             applyPreferencesToRenderer()
         }
+    }
+
+    public func reclaimEngineMemoryNow() {
+        Task { [weak self] in
+            guard let self else { return }
+            await self.kernel.reclaimIdleMemory()
+            self.memoryMB = MemoryMetrics.physicalFootprintMB()
+            self.requestRedraw()
+        }
+    }
+
+    public func resetAllPreferencesToDefaults() {
+        let keys = [
+            "appearanceMode", "atlasStyle", "locale", "quality", "defaultWorldWidth",
+            "defaultSettleTheme", "defaultFontPreset", "defaultOrnaments",
+            "defaultContours", "defaultGraticule", "defaultPipelineMode",
+            "shadowSoftness", "dayCycle", "defaultAerialLook",
+            "aerialClouds", "aerialHaze", "aerialMiniatures",
+            "defaultHoloPalette", "defaultTown3DStyle",
+            "defaultExportFormat", "exportPNGMaxPx", "defaultExportDirectory"
+        ]
+        let defaults = UserDefaults.standard
+        for k in keys { defaults.removeObject(forKey: k) }
+        worldParams.width = 768
+        pipelineMode = .pureVector
+        atlasOpts.ornaments = true
+        atlasOpts.contours = true
+        atlasOpts.graticule = true
+        atlasOpts.fontPreset = "default"
+        settleOpts.ornaments = true
+        settleTheme = "ink"
+        aerialOptions.look = .natural
+        aerialOptions.clouds = true
+        aerialOptions.haze = true
+        aerialOptions.miniatures = true
+        aerialOptions.dayCycle = false
+        holoOptions.palette = .tactical
+        town3DOptions.style = .realistic
+        syncFromSettings()
     }
 
     public func requestRedraw() {
@@ -1529,17 +1689,21 @@ public final class StoryKitStore: ObservableObject {
         let sOpts = settleOpts
         let gTheme = growTheme
         let baseName = (currentMod == .world ? (worldSummary?.seed ?? "world") : (currentMod == .grow ? growParams.seed : settlementParams.seed))
+        let maxPx: Int = {
+            let v = UserDefaults.standard.integer(forKey: "exportPNGMaxPx")
+            return [2048, 3200, 4096, 6144].contains(v) ? v : 3200
+        }()
         Task { [weak self] in
             guard let self else { return }
             do {
                 let packet: RasterizedMapPacket
                 switch currentMod {
                 case .world:
-                    packet = try await kernel.rasterizeWorldVector(styleId: style, opts: aOpts, scale: 2, maxDimensionPx: 3200, skipBaseMapFills: false, viewerMode: false)
+                    packet = try await kernel.rasterizeWorldVector(styleId: style, opts: aOpts, scale: 2, maxDimensionPx: maxPx, skipBaseMapFills: false, viewerMode: false)
                 case .settlement:
-                    packet = try await kernel.rasterizeSettlementVector(styleId: sTheme, opts: sOpts, maxDimensionPx: 3200, viewerMode: false)
+                    packet = try await kernel.rasterizeSettlementVector(styleId: sTheme, opts: sOpts, maxDimensionPx: maxPx, viewerMode: false)
                 case .grow:
-                    packet = try await kernel.rasterizeGrowVector(styleId: gTheme, maxDimensionPx: 3200, viewerMode: false)
+                    packet = try await kernel.rasterizeGrowVector(styleId: gTheme, maxDimensionPx: maxPx, viewerMode: false)
                 }
                 let pngData: Data? = await Task.detached(priority: .userInitiated) {
                     guard let cgImage = VectorDisplayListRasterizer.makeCGImage(from: packet.raster) else { return nil }

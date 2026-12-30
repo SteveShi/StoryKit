@@ -15,11 +15,19 @@ public struct ContentView: View {
         self.sceneController = sceneController
     }
 
+    private var resolvedLightMode: Bool {
+        switch store.appearanceMode {
+        case "light": return true
+        case "dark": return false
+        default: return colorScheme == .light
+        }
+    }
+
     public var body: some View {
         ZeroKitMapHostView(
             store: store,
             sceneController: sceneController,
-            isLightMode: colorScheme == .light
+            isLightMode: resolvedLightMode
         )
         .ignoresSafeArea()
         .onOpenURL { url in
