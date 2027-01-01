@@ -10,8 +10,33 @@
 **StoryKit** is a native macOS application for procedural fictional world and map generation, powered by Swift 6, Metal, [ZeroKit](https://github.com/OskarGroth/ZeroKit), and [Jannchie/cartographer](https://github.com/Jannchie/cartographer).
 
 <p align="center">
-  <img src="docs/images/world-3d-en.webp" alt="StoryKit 3D Diorama" width="90%">
+  <img src="docs/images/world-3d-en.webp" alt="StoryKit Native Metal 3D World Aerial Sandbox" width="94%">
 </p>
+
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/world-2d-en.webp" alt="2D Pure-Vector World Atlas" width="100%"><br>
+      <sub><b>2D Pure-Vector World Atlas</b> — 5-layer Retina vector rendering &amp; live inspector</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/holo-3d-en.webp" alt="3D Tactical World Hologram" width="100%"><br>
+      <sub><b>3D Tactical Hologram</b> — Native Metal depth-buffered projection &amp; landmass picking</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/settlement-2d-en.webp" alt="2D Settlement Vector Map" width="100%"><br>
+      <sub><b>2D Settlement Plan</b> — Procedural districts, fortifications, roads &amp; timeline scrubber</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/town-3d-en.webp" alt="3D Settlement Sandbox with Weathering" width="100%"><br>
+      <sub><b>3D Settlement Sandbox</b> — Cartographer v0.8.0 age-based weathering, ruins &amp; daylight cycle</sub>
+    </td>
+  </tr>
+</table>
 
 ## Highlights
 

@@ -10,8 +10,33 @@
 **StoryKit** 是一款基于 Swift 6、Metal、[ZeroKit](https://github.com/OskarGroth/ZeroKit) 与 [Jannchie/cartographer](https://github.com/Jannchie/cartographer) 打造的 macOS 原生虚构世界与地图生成套件。
 
 <p align="center">
-  <img src="docs/images/world-3d-zh.webp" alt="StoryKit 3D 沙盘视图" width="90%">
+  <img src="docs/images/world-3d-zh.webp" alt="StoryKit 原生 Metal 3D 世界鸟瞰沙盘" width="94%">
 </p>
+
+## 界面预览
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/world-2d-zh.webp" alt="2D 纯矢量世界地图" width="100%"><br>
+      <sub><b>2D 纯矢量世界地图</b> — 5 层动态 Retina 矢量渲染与实时检查器</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/holo-3d-zh.webp" alt="3D 战术全息投影台" width="100%"><br>
+      <sub><b>3D 战术全息投影台</b> — 原生 Metal 深度缓冲投影与陆块拾取</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/images/settlement-2d-zh.webp" alt="2D 聚落规划地图" width="100%"><br>
+      <sub><b>2D 聚落地图</b> — 程序化街区、城防、路网与成长时间轴</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/images/town-3d-zh.webp" alt="3D 聚落沙盘（含 v0.8.0 风化与废墟）" width="100%"><br>
+      <sub><b>3D 聚落沙盘</b> — Cartographer v0.8.0 建筑风化、废墟与 24h 昼夜光照</sub>
+    </td>
+  </tr>
+</table>
 
 ## 特性亮点
 
