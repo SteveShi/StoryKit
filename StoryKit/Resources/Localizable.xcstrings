@@ -807,13 +807,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Version 2.0.0-alpha.1 · Native Metal + ZeroKit Architecture"
+            "value": "Version 2.0.0-alpha.2 · Native Metal + ZeroKit Architecture"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バージョン 2.0.0-alpha.2 · ネイティブ Metal + ZeroKit アーキテクチャ"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "版本 2.0.0-alpha.1 · 原生 Metal + ZeroKit 架构预览版"
+            "value": "版本 2.0.0-alpha.2 · 原生 Metal + ZeroKit 架构预览版"
           }
         }
       }
@@ -1905,6 +1911,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "3D 集落スタイル"
+          }
+        }
+      }
+    },
+    "storykit.settings.town3d_wear": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3D Settlement Weathering"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3D 聚落默认风化"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3D 集落のデフォルト風化"
           }
         }
       }

@@ -1,7 +1,7 @@
 # StoryKit
 
 [![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
-[![Pre-release: v2.0.0-alpha.1](https://img.shields.io/badge/Pre--release-v2.0.0--alpha.1-blue.svg)](https://github.com/SteveShi/StoryKit/releases/tag/v2.0.0-alpha.1)
+[![Pre-release: v2.0.0-alpha.2](https://img.shields.io/badge/Pre--release-v2.0.0--alpha.2-blue.svg)](https://github.com/SteveShi/StoryKit/releases/tag/v2.0.0-alpha.2)
 
 [English](README.md) · 简体中文
 

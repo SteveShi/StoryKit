@@ -547,6 +547,9 @@ public final class StoryKitStore: ObservableObject {
            let st = Town3DStyleMode(rawValue: townRaw) {
             town3DOptions.style = st
         }
+        if defaults.object(forKey: "defaultTown3DWear") != nil {
+            town3DOptions.wear = defaults.double(forKey: "defaultTown3DWear")
+        }
         applyAppearanceMode()
         applyPreferencesToRenderer()
     }
@@ -635,7 +638,7 @@ public final class StoryKitStore: ObservableObject {
             "defaultContours", "defaultGraticule", "defaultPipelineMode",
             "shadowSoftness", "dayCycle", "defaultAerialLook",
             "aerialClouds", "aerialHaze", "aerialMiniatures",
-            "defaultHoloPalette", "defaultTown3DStyle",
+            "defaultHoloPalette", "defaultTown3DStyle", "defaultTown3DWear",
             "defaultExportFormat", "exportPNGMaxPx", "defaultExportDirectory"
         ]
         let defaults = UserDefaults.standard
@@ -655,6 +658,7 @@ public final class StoryKitStore: ObservableObject {
         aerialOptions.dayCycle = false
         holoOptions.palette = .tactical
         town3DOptions.style = .realistic
+        town3DOptions.wear = 0.5
         syncFromSettings()
     }
 
@@ -1406,12 +1410,13 @@ public final class StoryKitStore: ObservableObject {
                     self.holoRenderer?.upload(fields: hf)
                     self.pendingReset3DCamera = true
 
-                case "town3d", "town3d_painted", "town3d_line", "town3d_night":
+                case "town3d", "town3d_painted", "town3d_line", "town3d_night", "town3d_weathered":
                     self.module = .settlement
                     self.settlementCanvasMode = .town3d
                     if modeArg == "town3d_painted" { self.town3DOptions.style = .painted }
                     else if modeArg == "town3d_line" { self.town3DOptions.style = .line }
                     else if modeArg == "town3d_night" { self.town3DOptions.style = .realistic; self.town3DOptions.timeOfDay = 22.0 }
+                    else if modeArg == "town3d_weathered" { self.town3DOptions.style = .realistic; self.town3DOptions.wear = 1.0 }
                     self.metalRenderer?.clearTerrainForNonWorld()
                     self.metalRenderer?.useHybridMetalTerrain = false
                     let sum = try await kernel.generateSettlement(params: self.settlementParams)

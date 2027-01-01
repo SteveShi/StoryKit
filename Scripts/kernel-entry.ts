@@ -2917,11 +2917,15 @@ const StoryKitKernel = {
 
     const curPop = (currentSettlementView ?? st).stats?.population ?? st.stats?.population ?? st.params.population
     const maxPop = st.stats?.population ?? st.params.population
+    const kit = townKits.get(st.params.culture)
 
     return JSON.stringify({
       width: st.width,
       height: st.height,
       culture: st.params.culture,
+      storey: kit.storey,
+      coreColor: kit.core.col.map((v: number) => Math.pow(v / 255, 2.2)),
+      coreCourse: kit.core.course ?? [0, 0],
       population: curPop,
       maxPopulation: maxPop,
       buildingVerts: totalVerts,

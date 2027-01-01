@@ -1,0 +1,1 @@
+import{i as e,t}from"./history.worker-BTUnzO9F.js";const n=n=>{n.add(e,`isekai.human`,t)};export{n as default};

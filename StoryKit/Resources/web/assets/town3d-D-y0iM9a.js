@@ -1,0 +1,1 @@
+import{Rt as e,o as t}from"./index-D5y-Uhm-.js";var n=n=>{n.add(e,`isekai.human`,t)};export{n as default};

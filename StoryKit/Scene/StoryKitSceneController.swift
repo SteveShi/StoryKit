@@ -104,6 +104,7 @@ public final class StoryKitSceneController: ZeroKitSceneController {
     internal var townTimeSlider = SliderBehavior(id: "sl.townTime", value: 14.5, range: 0.0...24.0, step: 0.25)
     internal var townSunAzSlider = SliderBehavior(id: "sl.townSunAz", value: 225, range: 0...360, step: 5)
     internal var townSunElSlider = SliderBehavior(id: "sl.townSunEl", value: 42, range: 10...80, step: 2)
+    internal var townWearSlider = SliderBehavior(id: "sl.townWear", value: 0.5, range: 0.0...1.0, step: 0.01)
 
     internal var activeSliderID: String?
     internal var sliderTracks: [String: CGRect] = [:]
@@ -257,6 +258,7 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         townTimeSlider.value = Float(store.town3DOptions.timeOfDay)
         townSunAzSlider.value = Float(store.town3DOptions.sunAzimuth)
         townSunElSlider.value = Float(store.town3DOptions.sunElevation)
+        townWearSlider.value = Float(store.town3DOptions.wear)
     }
 
     public func reset3DCamera(animated: Bool = true) {
@@ -426,6 +428,7 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         if activeSliderID != townTimeSlider.id { townTimeSlider.value = Float(store.town3DOptions.timeOfDay) }
         if activeSliderID != townSunAzSlider.id { townSunAzSlider.value = Float(store.town3DOptions.sunAzimuth) }
         if activeSliderID != townSunElSlider.id { townSunElSlider.value = Float(store.town3DOptions.sunElevation) }
+        if activeSliderID != townWearSlider.id { townWearSlider.value = Float(store.town3DOptions.wear) }
 
         if store.pendingFitToSheet {
             store.pendingFitToSheet = false
@@ -502,9 +505,9 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         let barW = max(360, input.viewportPt.width - startX - rightPad)
         let barRect = CGRect(x: startX, y: topY, width: barW, height: barH)
 
-        let bright3DBackdrop = !ctx.isLightMode && store.module == .settlement && store.settlementCanvasMode == .town3d && (store.town3DOptions.style == .line || store.town3DOptions.style == .painted)
+        let bright3DBackdrop = !ctx.palette.isLight && store.module == .settlement && store.settlementCanvasMode == .town3d && (store.town3DOptions.style == .line || store.town3DOptions.style == .painted)
         let barTint = bright3DBackdrop ? SIMD4<Float>(0.09, 0.10, 0.12, 0.78) : pal.glassTint
-        ctx.addSoftShadow(barRect, radiusPt: 21, sigmaPt: 14, offsetYPt: 5, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.12 : 0.34), layer: .glassChrome)
+        ctx.addSoftShadow(barRect, radiusPt: 21, sigmaPt: 14, offsetYPt: 5, color: SIMD4(0, 0, 0, ctx.palette.isLight ? 0.12 : 0.34), layer: .glassChrome)
         ctx.addLiquidGlass(barRect, radiusPt: 21, tint: barTint, border: pal.glassBorder, borderWidthPt: 0.75, layer: .glassChrome)
 
         var x = barRect.minX + 8
@@ -603,7 +606,7 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         let memW = ctx.measureWidth(memText, role: .mono, sizePt: 10.5) + 14
         if x + memW + 10 < rx {
             let memRect = CGRect(x: x + 4, y: barRect.midY - 10, width: memW, height: 20)
-            let pillFill = ctx.isLightMode ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.13)
+            let pillFill = ctx.palette.isLight ? SIMD4<Float>(0, 0, 0, 0.08) : SIMD4<Float>(1, 1, 1, 0.13)
             ctx.addRect(memRect, radiusPt: 10, fill: pillFill, border: pal.border, borderWidthPt: 0.6, clipPt: barRect, layer: .glassChrome)
             ctx.drawText(memText, xPt: Float(memRect.minX + 7), yPt: Float(memRect.midY - 5.5), role: .mono, sizePt: 10.5, color: pal.textPrimary, clipPt: memRect, layer: .glassChrome)
         }
@@ -1061,6 +1064,7 @@ public final class StoryKitSceneController: ZeroKitSceneController {
             withUnsafeMutablePointer(to: &townTimeSlider) { $0 },
             withUnsafeMutablePointer(to: &townSunAzSlider) { $0 },
             withUnsafeMutablePointer(to: &townSunElSlider) { $0 },
+            withUnsafeMutablePointer(to: &townWearSlider) { $0 },
         ]
     }
 
@@ -1203,6 +1207,7 @@ public final class StoryKitSceneController: ZeroKitSceneController {
                 if sid == townTimeSlider.id { store.town3DOptions.timeOfDay = Double(townTimeSlider.value); store.requestRedraw() }
                 if sid == townSunAzSlider.id { store.town3DOptions.sunAzimuth = Double(townSunAzSlider.value); store.requestRedraw() }
                 if sid == townSunElSlider.id { store.town3DOptions.sunElevation = Double(townSunElSlider.value); store.requestRedraw() }
+                if sid == townWearSlider.id { store.town3DOptions.wear = Double(townWearSlider.value); store.requestRedraw() }
                 break
             }
             return
@@ -1345,6 +1350,7 @@ public final class StoryKitSceneController: ZeroKitSceneController {
         case townTimeSlider.id: store.town3DOptions.timeOfDay = Double(townTimeSlider.value); store.requestRedraw()
         case townSunAzSlider.id: store.town3DOptions.sunAzimuth = Double(townSunAzSlider.value); store.requestRedraw()
         case townSunElSlider.id: store.town3DOptions.sunElevation = Double(townSunElSlider.value); store.requestRedraw()
+        case townWearSlider.id: store.town3DOptions.wear = Double(townWearSlider.value); store.requestRedraw()
         default: break
         }
     }

@@ -1407,8 +1407,25 @@ public struct Town3DOptionsModel: Codable, Sendable, Equatable {
     public var haze: Bool = true
     public var stage: Bool = true
     public var showLabels: Bool = true
+    public var wear: Double = 0.5
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case style, timeOfDay, sunAzimuth, sunElevation, haze, stage, showLabels, wear
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        style = try c.decodeIfPresent(Town3DStyleMode.self, forKey: .style) ?? .realistic
+        timeOfDay = try c.decodeIfPresent(Double.self, forKey: .timeOfDay) ?? 14.5
+        sunAzimuth = try c.decodeIfPresent(Double.self, forKey: .sunAzimuth) ?? 225.0
+        sunElevation = try c.decodeIfPresent(Double.self, forKey: .sunElevation) ?? 42.0
+        haze = try c.decodeIfPresent(Bool.self, forKey: .haze) ?? true
+        stage = try c.decodeIfPresent(Bool.self, forKey: .stage) ?? true
+        showLabels = try c.decodeIfPresent(Bool.self, forKey: .showLabels) ?? true
+        wear = try c.decodeIfPresent(Double.self, forKey: .wear) ?? 0.5
+    }
 }
 
 public struct HoloMassModel: Codable, Sendable, Equatable {
@@ -1465,6 +1482,9 @@ public struct Town3DBuildMeta: Codable, Sendable, Equatable {
     public let width: Double
     public let height: Double
     public let culture: String
+    public let storey: Double?
+    public let coreColor: [Double]?
+    public let coreCourse: [Double]?
     public let population: Int
     public let maxPopulation: Int
     public let buildingVerts: Int

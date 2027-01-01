@@ -26,7 +26,7 @@ extension StoryKitSceneController {
         lastSidebarRect = panelRect
         let opacity = Float(min(1.0, visW / (expandedW * 0.45)))
 
-        ctx.addSoftShadow(panelRect, radiusPt: 18, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.14 : 0.36), opacity: opacity, layer: .glassChrome)
+        ctx.addSoftShadow(panelRect, radiusPt: 18, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, ctx.palette.isLight ? 0.14 : 0.36), opacity: opacity, layer: .glassChrome)
         ctx.addAppleWindowMaterial(panelRect, radiusPt: 18, variant: .sidebarGlass, border: pal.glassBorder, borderWidthPt: 0.75, opacity: opacity, layer: .glassChrome)
 
         let padX: CGFloat = 12
@@ -163,7 +163,7 @@ extension StoryKitSceneController {
         let cardH: CGFloat = hasInspector ? 476 : 356
         let cardRect = CGRect(x: x, y: startY, width: width, height: cardH)
 
-        let tintFill = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.isLightMode ? 0.08 : 0.13)
+        let tintFill = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.palette.isLight ? 0.08 : 0.13)
         let accentBorder = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, 0.65)
         ctx.addRect(cardRect, radiusPt: 13, fill: tintFill, border: accentBorder, borderWidthPt: 1.2, clipPt: clipPt, layer: .glassChrome)
 
@@ -638,8 +638,8 @@ extension StoryKitSceneController {
         let cw = width - cardPad * 2
         let cardH: CGFloat = 534
         let cardRect = CGRect(x: x, y: startY, width: width, height: cardH)
-        let cardTint = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.isLightMode ? 0.10 : 0.14)
-        let cardBorder = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.isLightMode ? 0.48 : 0.55)
+        let cardTint = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.palette.isLight ? 0.10 : 0.14)
+        let cardBorder = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.palette.isLight ? 0.48 : 0.55)
         ctx.addRect(cardRect, radiusPt: 12, fill: cardTint, border: cardBorder, borderWidthPt: 1.0, clipPt: clipPt, layer: .glassChrome)
         ctx.addRect(CGRect(x: x + 1, y: startY + 10, width: 3, height: 22), radiusPt: 1.5, fill: pal.accent, clipPt: clipPt, layer: .glassChrome)
 
@@ -710,8 +710,8 @@ extension StoryKitSceneController {
         let cw = width - cardPad * 2
         let cardH: CGFloat = 236
         let cardRect = CGRect(x: x, y: startY, width: width, height: cardH)
-        let cardTint = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.isLightMode ? 0.10 : 0.14)
-        let cardBorder = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.isLightMode ? 0.48 : 0.55)
+        let cardTint = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.palette.isLight ? 0.10 : 0.14)
+        let cardBorder = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.palette.isLight ? 0.48 : 0.55)
         ctx.addRect(cardRect, radiusPt: 12, fill: cardTint, border: cardBorder, borderWidthPt: 1.0, clipPt: clipPt, layer: .glassChrome)
         ctx.addRect(CGRect(x: x + 1, y: startY + 10, width: 3, height: 22), radiusPt: 1.5, fill: pal.accent, clipPt: clipPt, layer: .glassChrome)
 
@@ -748,10 +748,10 @@ extension StoryKitSceneController {
         let cardPad: CGFloat = 9
         let cx = x + cardPad
         let cw = width - cardPad * 2
-        let cardH: CGFloat = 408
+        let cardH: CGFloat = 392
         let cardRect = CGRect(x: x, y: startY, width: width, height: cardH)
-        let cardTint = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.isLightMode ? 0.10 : 0.14)
-        let cardBorder = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.isLightMode ? 0.48 : 0.55)
+        let cardTint = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.palette.isLight ? 0.10 : 0.14)
+        let cardBorder = SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.palette.isLight ? 0.48 : 0.55)
         ctx.addRect(cardRect, radiusPt: 12, fill: cardTint, border: cardBorder, borderWidthPt: 1.0, clipPt: clipPt, layer: .glassChrome)
         ctx.addRect(CGRect(x: x + 1, y: startY + 10, width: 3, height: 22), radiusPt: 1.5, fill: pal.accent, clipPt: clipPt, layer: .glassChrome)
 
@@ -791,6 +791,7 @@ extension StoryKitSceneController {
         y = drawSliderRow(ctx: ctx, input: input, behavior: townTimeSlider, label: store.localized("时刻 (昼夜)", "Time of Day", "時刻"), valueText: String(format: "%02d:%02d", totalMinT3 / 60, totalMinT3 % 60), x: cx, y: y, width: cw, clipPt: clipPt)
         y = drawSliderRow(ctx: ctx, input: input, behavior: townSunAzSlider, label: store.localized("太阳方位", "Sun Azimuth", "太陽方位"), valueText: "\(Int(townSunAzSlider.value))°", x: cx, y: y, width: cw, clipPt: clipPt)
         y = drawSliderRow(ctx: ctx, input: input, behavior: townSunElSlider, label: store.localized("太阳高度", "Sun Elevation", "太陽高度"), valueText: "\(Int(townSunElSlider.value))°", x: cx, y: y, width: cw, clipPt: clipPt)
+        y = drawSliderRow(ctx: ctx, input: input, behavior: townWearSlider, label: store.localized("风化", "Weathering", "風化"), valueText: "\(Int(round(townWearSlider.value * 100)))%", x: cx, y: y, width: cw, clipPt: clipPt)
         y = drawToggleRow(ctx: ctx, input: input, id: "t3tg.haze", label: store.localized("空气透视薄雾", "Atmospheric Haze", "空気遠近"), isOn: store.town3DOptions.haze, x: cx, y: y, width: cw, clipPt: clipPt)
         y = drawToggleRow(ctx: ctx, input: input, id: "t3tg.stage", label: store.localized("沙盘底座展台", "Diorama Plinth", "ジオラマ台座"), isOn: store.town3DOptions.stage, x: cx, y: y, width: cw, clipPt: clipPt)
         y = drawToggleRow(ctx: ctx, input: input, id: "t3tg.labels", label: store.localized("3D 地标标注", "3D Landmark Labels", "3D 地名"), isOn: store.town3DOptions.showLabels, x: cx, y: y, width: cw, clipPt: clipPt)
@@ -1176,7 +1177,7 @@ extension StoryKitSceneController {
         lastLibraryRect = panelRect
         let opacity = Float(min(1.0, visW / (expandedW * 0.45)))
 
-        ctx.addSoftShadow(panelRect, radiusPt: 18, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.14 : 0.36), opacity: opacity, layer: .glassChrome)
+        ctx.addSoftShadow(panelRect, radiusPt: 18, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, ctx.palette.isLight ? 0.14 : 0.36), opacity: opacity, layer: .glassChrome)
         ctx.addAppleWindowMaterial(panelRect, radiusPt: 18, variant: .sidebarGlass, border: pal.glassBorder, borderWidthPt: 0.75, opacity: opacity, layer: .glassChrome)
 
         let padX: CGFloat = 14
@@ -1230,7 +1231,7 @@ extension StoryKitSceneController {
         lastPluginsRect = panelRect
         let opacity = Float(min(1.0, visW / (expandedW * 0.45)))
 
-        ctx.addSoftShadow(panelRect, radiusPt: 18, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, ctx.isLightMode ? 0.14 : 0.36), opacity: opacity, layer: .glassChrome)
+        ctx.addSoftShadow(panelRect, radiusPt: 18, sigmaPt: 18, offsetYPt: 8, color: SIMD4(0, 0, 0, ctx.palette.isLight ? 0.14 : 0.36), opacity: opacity, layer: .glassChrome)
         ctx.addAppleWindowMaterial(panelRect, radiusPt: 18, variant: .sidebarGlass, border: pal.glassBorder, borderWidthPt: 0.75, opacity: opacity, layer: .glassChrome)
 
         let padX: CGFloat = 14
@@ -1325,7 +1326,7 @@ extension StoryKitSceneController {
 
     internal func drawStyleTile(ctx: RenderContext, id: String, name: String, paperRGB: SIMD3<Float>, rect: CGRect, isSelected: Bool, isHovered: Bool, isFocused: Bool, clipPt: CGRect) {
         let pal = ctx.palette
-        let fill = isSelected ? SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.isLightMode ? 0.18 : 0.28) : (isHovered ? pal.surfaceElevated : pal.surfaceSubtle)
+        let fill = isSelected ? SIMD4<Float>(pal.accent.x, pal.accent.y, pal.accent.z, ctx.palette.isLight ? 0.18 : 0.28) : (isHovered ? pal.surfaceElevated : pal.surfaceSubtle)
         ctx.addRect(rect, radiusPt: 9, fill: fill, border: isSelected ? pal.accent : pal.border, borderWidthPt: isSelected ? 1.4 : 0.6, clipPt: clipPt, layer: .glassChrome)
         let dotRect = CGRect(x: rect.minX + 6, y: rect.midY - 5, width: 10, height: 10)
         ctx.addRect(dotRect, radiusPt: 5, fill: SIMD4<Float>(paperRGB.x, paperRGB.y, paperRGB.z, 1.0), border: SIMD4<Float>(0, 0, 0, 0.25), borderWidthPt: 0.5, clipPt: clipPt, layer: .glassChrome)
@@ -1335,14 +1336,14 @@ extension StoryKitSceneController {
     }
 
     internal func drawSliderRow(ctx: RenderContext, input: ZeroKitFrameInput, behavior: SliderBehavior, label: String, valueText: String, x: CGFloat, y: CGFloat, width: CGFloat, clipPt: CGRect) -> CGFloat {
-        let trackRect = SliderAtom.draw(into: ctx, behavior: behavior, label: label, rectPt: CGRect(x: x, y: y, width: width, height: 34), valueText: valueText, isHovered: input.hoveredID == behavior.id, isFocused: input.focusedID == behavior.id, clipPt: clipPt, layer: .glassChrome, zOrder: 320)
+        let trackRect = SliderAtom.draw(into: ctx, behavior: behavior, label: label, rectPt: CGRect(x: x, y: y, width: width, height: 34), valueText: valueText, state: controls, isFocused: input.focusedID == behavior.id, clipPt: clipPt, layer: .glassChrome, zOrder: 320)
         sliderTracks[behavior.id] = trackRect
         return y + 38
     }
 
     internal func drawToggleRow(ctx: RenderContext, input: ZeroKitFrameInput, id: String, label: String, isOn: Bool, x: CGFloat, y: CGFloat, width: CGFloat, clipPt: CGRect) -> CGFloat {
         let p = controls.spring(id: "sp.\(id)", target: isOn ? 1 : 0, reduceMotion: ctx.reduceMotion)
-        ToggleAtom.drawSwitch(into: ctx, behavior: ToggleBehavior(id: id, isOn: isOn), label: label, rectPt: CGRect(x: x, y: y, width: width, height: 26), springProgress: p, isHovered: input.hoveredID == id, isFocused: input.focusedID == id, clipPt: clipPt, layer: .glassChrome, zOrder: 320)
+        ToggleAtom.drawSwitch(into: ctx, behavior: ToggleBehavior(id: id, isOn: isOn), label: label, rectPt: CGRect(x: x, y: y, width: width, height: 26), springProgress: p, state: controls, isFocused: input.focusedID == id, clipPt: clipPt, layer: .glassChrome, zOrder: 320)
         return y + 30
     }
 

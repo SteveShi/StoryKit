@@ -109,8 +109,10 @@ public final class Town3DMetalRenderer {
         var styleMode: Int32            // 0 = realistic, 1 = painted, 2 = line
         var time: Float
         var cultureIndex: Int32         // 0 = west, 1 = east, 2 = wa, 3 = islamic
-        var _pad0: Int32 = 0
+        var wear: Float                 // global weathering amount (0..1)
         var groundSubRect: SIMD4<Float> // (u0, v0, uSpan, vSpan)
+        var wallCore: SIMD4<Float>      // rgb = linear wall core color, w = storey height (m)
+        var wallCourse: SIMD4<Float>    // xy = masonry course height & block length (m), zw = 0
     }
 
     public init(device: MTLDevice) throws {
@@ -608,6 +610,20 @@ public final class Town3DMetalRenderer {
             }
         }()
 
+        let coreCol: SIMD3<Float> = {
+            if let cc = meta.coreColor, cc.count == 3 {
+                return SIMD3<Float>(Float(cc[0]), Float(cc[1]), Float(cc[2]))
+            }
+            return SIMD3<Float>(0.32, 0.25, 0.19)
+        }()
+        let storeyH: Float = Float(meta.storey ?? (cultInt == 2 ? 2.6 : 3.0))
+        let course: SIMD2<Float> = {
+            if let cs = meta.coreCourse, cs.count == 2 {
+                return SIMD2<Float>(Float(cs[0]), Float(cs[1]))
+            }
+            return SIMD2<Float>(0, 0)
+        }()
+
         var uniforms = TownUniforms(
             viewProj: vp,
             invViewProj: vp.inverse,
@@ -624,7 +640,10 @@ public final class Town3DMetalRenderer {
             styleMode: styleInt,
             time: time,
             cultureIndex: cultInt,
-            groundSubRect: groundSubRectNorm
+            wear: Float(max(0.0, min(1.0, options.wear))),
+            groundSubRect: groundSubRectNorm,
+            wallCore: SIMD4<Float>(coreCol, storeyH),
+            wallCourse: SIMD4<Float>(course.x, course.y, 0, 0)
         )
 
         let rpd = MTLRenderPassDescriptor()
@@ -842,8 +861,10 @@ public final class Town3DMetalRenderer {
         int styleMode;          // 0 = realistic, 1 = painted, 2 = line
         float time;
         int cultureIndex;
-        int _pad0;
+        float wear;
         float4 groundSubRect;
+        float4 wallCore;
+        float4 wallCourse;
     };
 
     struct BuildingVertGPU {
@@ -896,6 +917,110 @@ public final class Town3DMetalRenderer {
             mix(hash12(i + float2(0.0, 1.0)), hash12(i + float2(1.0, 1.0)), f.x),
             f.y
         );
+    }
+
+    // ---- Weathering helpers (ported from Cartographer v0.8.0 wear.ts / buildingShader.ts) ----
+
+    static inline float edgeMask(float d, float w, float aa) {
+        return 1.0 - smoothstep(w - aa, w + aa, d);
+    }
+
+    static inline float fadeP(float p, float aa) {
+        return 1.0 - smoothstep(0.15, 0.4, aa / p);
+    }
+
+    /** Masonry: course height ch, block length bl, joint width mw; returns (tone, joint, bevel). */
+    static inline float3 masonryWear(float2 p, float ch, float bl, float mw, float aa) {
+        float row = floor(p.y / ch);
+        float xo = p.x / bl + row * 0.5 + hash12(float2(row, 3.1)) * 0.2;
+        float2 cell = float2(floor(xo), row);
+        float2 f = float2(fract(xo) * bl, fract(p.y / ch) * ch);
+        float e = min(min(f.x, bl - f.x), min(f.y, ch - f.y));
+        float joint = edgeMask(e, mw * 0.5, aa);
+        float tone = 0.86 + 0.28 * hash12(cell + 0.37);
+        float bevel = smoothstep(0.0, mw * 1.2 + aa, e);
+        return float3(tone, joint, bevel);
+    }
+
+    /** Sun-bleached grey timber. */
+    static inline float3 greyWood(float3 col, float k) {
+        return mix(col, float3(1.08, 1.03, 0.95) * (dot(col, float3(0.3, 0.5, 0.2)) * 0.9 + 0.035), k);
+    }
+
+    /** Roof tile damage: x = 1 missing tile, y = 1 freshly patched tile. cell = (column, row). */
+    static inline float2 roofScar(float2 cell, float seed, float w) {
+        float zone = vnoise(cell * float2(0.17, 0.24) + seed * 41.0);
+        float h = hash12(cell + seed * 17.3);
+        float lost = step(h, w * (0.008 + 0.5 * w * smoothstep(0.76, 0.95, zone)));
+        float patched = smoothstep(0.7, 0.74, vnoise(floor(cell / float2(5.0, 4.0)) * 1.7 + seed * 59.0)) * step(0.12, h);
+        return float2(lost, patched * smoothstep(0.1, 0.4, w) * (1.0 - lost));
+    }
+
+    /** Moss: favours north-facing and old roofs. q in plan meters, north = northness of normal. */
+    static inline float roofMoss(float2 q, float seed, float north, float w) {
+        float n = vnoise(q * 0.9 + seed * 31.0) * 0.6 + vnoise(q * 3.7) * 0.4;
+        float k = smoothstep(0.8, 1.02, n + 0.36 * w + 0.14 * north) * min(1.0, w * 1.6);
+        return k > 0.0 ? k * (0.6 + 0.4 * vnoise(q * 9.0)) : 0.0;
+    }
+
+    /** Patched tiles: fresh is the unweathered color, rnd a per-tile random. */
+    static inline float3 roofPatch(float3 col, float3 fresh, float rnd, float k) {
+        return mix(col, fresh * (0.92 + 0.2 * rnd), k * 0.75);
+    }
+
+    /** Down-slope water stains: streak is slope-stretched noise. */
+    static inline float roofRun(float streak, float w) {
+        return 1.0 - 0.3 * w * smoothstep(0.35, 0.8, streak);
+    }
+
+    /** Moss plus the dark sheathing revealed by missing tiles (applied last). */
+    static inline float3 roofCover(float3 col, float moss, float lost) {
+        col = mix(col, float3(0.085, 0.1, 0.035) + col * 0.25, moss * 0.75);
+        return mix(col, float3(0.05, 0.037, 0.028), lost);
+    }
+
+    /** Plaster peeling: eager at the foot, under eaves and at corners, revealing the wall core; fine cracks elsewhere. */
+    static inline float3 wearPlaster(
+        float3 col, float2 p, float H, float L, float seed, float w,
+        float3 coreCol, float2 course, float aa, float coarse, float mid, float fine
+    ) {
+        if (coarse <= 0.0) return col;
+        float f = vnoise(p * 0.5 + seed * 23.0) * 0.5 + vnoise(p * 1.6 + seed * 11.0) * 0.32 + vnoise(p * 6.3) * 0.18;
+        f += 0.14 * (1.0 - smoothstep(0.2, 1.6, p.y)) + 0.07 * smoothstep(H - 1.2, H, p.y);
+        if (L > 0.0) f += 0.08 * (1.0 - smoothstep(0.0, 0.7, min(p.x, L - p.x)));
+        float th = mix(1.0, 0.6, w);
+        float e = 0.008 + aa * 0.6;
+        float off = smoothstep(th - e, th + e, f) * coarse;
+        if (off > 0.0) {
+            float3 ms = masonryWear(p, max(course.x, 0.01), max(course.y, 0.01), 0.016, aa);
+            float k = course.x > 0.0 ? fadeP(course.x, aa) : 0.0;
+            float3 back = coreCol * mix(0.95, mix(ms.x, 1.5, ms.y), k) * (0.85 + 0.3 * vnoise(p * 7.0));
+            // Broken plaster edge casts a shadow on the exposed core
+            back *= 1.0 - 0.45 * (1.0 - smoothstep(th, th + 0.045, f)) * mid;
+            col = mix(col, back, off);
+        }
+        if (fine * w <= 0.0 || off >= 1.0) return col;
+        float n = vnoise(p * float2(1.1, 0.8) + seed * 7.0 + 0.4 * vnoise(p * 4.0));
+        float crack = 1.0 - smoothstep(0.003 + aa * 0.3, 0.009 + aa * 0.9, abs(n - 0.5));
+        crack *= smoothstep(0.5, 0.72, vnoise(p * 0.4 + seed * 3.0)) * fine * w * (1.0 - off);
+        return col * (1.0 - 0.6 * crack);
+    }
+
+    /** Shared wall wear: rising damp/moss below 1.95 m, rain streaks below the wall top; wood (1) greys out. */
+    static inline float3 wearWall(float3 col, float2 p, float H, float seed, float wood, float w, float coarse) {
+        if (w <= 0.0) return col;
+        if (wood > 0.0) col = greyWood(col, wood * w * (0.35 + 0.5 * vnoise(float2(p.x * 0.8, p.y * 0.35) + seed * 19.0)));
+        if (p.y < 1.95) {
+            float top = 0.3 + 1.3 * vnoise(float2(p.x * 0.8, seed * 9.0)) + 0.35 * vnoise(p * 3.1);
+            float damp = (1.0 - smoothstep(top * 0.35, top, p.y)) * w;
+            col *= mix(float3(1.0), float3(0.5, 0.52, 0.4), damp * 0.85);
+        }
+        float high = smoothstep(H - 1.0 - 3.5 * w, H, p.y) * coarse;
+        if (high > 0.0) {
+            float run = vnoise(float2(p.x * 3.3 + seed * 13.0, p.y * 0.2)) * 0.6 + vnoise(float2(p.x * 10.0, p.y * 0.35)) * 0.4;
+            col *= 1.0 - 0.6 * smoothstep(0.48, 0.8, run) * high * w;
+        }
+        return col;
     }
 
     static inline float3 toScene(float3 meters, constant TownUniforms& u) {
@@ -1093,7 +1218,8 @@ public final class Town3DMetalRenderer {
         float3 normalW;
         float3 albedo;
         float3 uv;
-        float seed;
+        float seed [[flat]];
+        float wear [[flat]];
         uint faceByte;
     };
 
@@ -1117,7 +1243,20 @@ public final class Town3DMetalRenderer {
         o.normalW = normalize(float3(v.nrmSeed.xyz) / 127.0 + float3(0.0, 1e-5, 0.0));
         o.albedo = pow(float3(v.colFace.rgb) / 255.0, float3(2.2));
         o.uv = v.uv;
-        o.seed = float(v.nrmSeed.w) / 127.0;
+        // Upstream v0.8.0 encodes ruined (derelict) meshes via negative nrmSeed.w
+        int rawSeed = int(v.nrmSeed.w);
+        bool ruined = (rawSeed < 0);
+        float seed = float(abs(rawSeed)) / 127.0;
+        float wear;
+        if (ruined) {
+            wear = min(u.wear * 1.6, 1.0);
+        } else {
+            float age = 1.0 - clamp(v.life.x / max(u.currentPop, 1.0), 0.0, 1.0);
+            float upkeep = fract(seed * 37.3 + 0.17);
+            wear = clamp(u.wear * (0.25 + 1.25 * age) * mix(0.3, 1.4, upkeep), 0.0, 1.0);
+        }
+        o.seed = seed;
+        o.wear = wear;
         o.faceByte = uint(v.colFace.w);
         return o;
     }
@@ -1136,16 +1275,114 @@ public final class Town3DMetalRenderer {
         float n1 = vnoise(in.localMeters.xz * 0.35 + in.localMeters.y * 0.25 + in.seed * 17.0);
         float y = max(0.0, in.localMeters.y);
 
+        // Pixel footprint in meters; each detail LOD fades out before it can alias
+        float aa = max(length(fwidth(in.localMeters)), 1e-4);
+        float coarse = 1.0 - smoothstep(0.6, 1.6, aa);
+        float mid = 1.0 - smoothstep(0.18, 0.55, aa);
+        float fine = 1.0 - smoothstep(0.05, 0.16, aa);
+        float w = in.wear;
+        bool vertical = abs(N.y) < 0.65;
+        bool pitched = (mat == 1u || mat == 2u || mat == 9u || mat == 14u || mat == 25u);
+
+        // Roof slope coordinates: along-slope (x) and down-slope (y) in meters, plus their footprint.
+        // Slopes authored with ROOF_UV take them from the vertex; rotational roofs (cones, half-cones)
+        // use the vertex azimuth x radius; small free-form slopes derive them from the normal.
+        float2 rDh = N.xz;
+        float rSl = length(rDh);
+        float2 rD = rSl > 1e-3 ? rDh / rSl : float2(0.0, 1.0);
+        bool rUv = in.uv.z < -4.5;
+        bool rRot = !rUv && in.uv.y < -0.5;
+        float rAlong = (rUv || rRot) ? in.uv.x : dot(in.localMeters.xz, float2(-rD.y, rD.x));
+        float rDown = rUv ? in.uv.y : (rRot ? -in.localMeters.y / max(rSl, 0.3) : dot(in.localMeters.xz, rD) / max(abs(N.y), 0.3));
+        float rAA = max(fwidth(rAlong), fwidth(rDown)) * 0.7;
+
         // Procedural surface materials (MAT_* from materials.ts)
-        if (mat == 1u || mat == 2u || mat == 9u || mat == 14u || mat == 25u) {
+        if (pitched) {
             // Pitched roofs: clay tile, East Asian barrel tile, slate, thatch, shingle
-            float along = in.localMeters.x * 2.4 + in.localMeters.z * 2.4;
-            float row = sin(along * 4.5 + in.seed * 10.0) * 0.5 + 0.5;
-            float course = fract(y * 3.2);
-            float tileMod = 0.88 + 0.16 * row - 0.12 * smoothstep(0.82, 0.98, course);
-            col *= tileMod * (0.90 + 0.18 * n1);
-            if (mat == 2u) rough = 0.55;
-            else if (mat == 9u) rough = 0.62;
+            float along = rAlong;
+            float down = rDown;
+            float aaR = max(aa, rAA);
+            float age = vnoise(in.localMeters.xz * 0.45 + in.seed * 5.0);
+            float streak = vnoise(float2(along * 1.7 + in.seed * 3.0, down * 0.22));
+            float2 cell = float2(0.0);
+            float3 fresh = col;
+            if (mat == 1u) {
+                // Clay barrel tiles: TILE_tile (0.24, 0.34)
+                cell = float2(0.24, 0.34);
+                float rh = cell.y, tw = cell.x;
+                float kf = fadeP(tw, aaR);
+                float fr = fract(down / rh);
+                float row = floor(down / rh);
+                float uu = along / tw + hash12(float2(row, 1.7)) * 0.15;
+                float prof = sin(fract(uu) * 3.14159);
+                float sh = smoothstep(0.0, 0.16, fr);
+                float tone = 0.78 + 0.4 * hash12(float2(floor(uu), row) + in.seed);
+                col *= mix(0.9, tone * (0.72 + 0.28 * sh) * (0.86 + 0.18 * prof), kf);
+            } else if (mat == 2u) {
+                // East Asian interlocking barrel tile: TILE_tileEast (0.30, 0.36)
+                cell = float2(0.30, 0.36);
+                float tw = cell.x, rh = cell.y;
+                float kf = 1.0 - smoothstep(0.1, 0.25, aaR / tw);
+                float c = fract(along / tw) - 0.5;
+                float ew = max(0.02, aaR / tw);
+                float cover = 1.0 - smoothstep(0.18 - ew, 0.18 + ew, abs(c));
+                float prof = mix(-0.4 * cos(c * 3.14159), cos(clamp(c / 0.2, -1.0, 1.0) * 1.5708), cover);
+                float joint = edgeMask(abs(fract(down / rh) - 0.5) * rh, 0.012, aaR) * cover * fine;
+                float tone = 0.9 + 0.2 * hash12(float2(floor(along / tw), floor(down / rh)) + in.seed);
+                col *= mix(0.93, mix(0.76, 1.08, cover) * (1.0 - 0.35 * joint) * tone, kf);
+                float sat = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
+                rough = mix(0.8, 0.42, smoothstep(0.06, 0.2, sat));
+            } else if (mat == 9u) {
+                // Slate: TILE_slate (0.30, 0.20)
+                cell = float2(0.30, 0.20);
+                float rh = cell.y, tw = cell.x;
+                float kf = fadeP(rh, aaR);
+                float row = floor(down / rh);
+                float fr = fract(down / rh);
+                float uu = along / tw + row * 0.5;
+                float e = min(fract(uu), 1.0 - fract(uu)) * tw;
+                float j = edgeMask(e, 0.008, aaR) * fine;
+                float sh = smoothstep(0.0, 0.12, fr);
+                float tone = 0.82 + 0.34 * hash12(float2(floor(uu), row) + in.seed);
+                col *= mix(0.93, tone * (0.75 + 0.25 * sh) * (1.0 - 0.4 * j), kf);
+                rough = 0.62;
+            } else if (mat == 14u) {
+                // Thatch: down-slope straw and layered eaves ends; old thatch darkens and sinks into grooves
+                float kf = fadeP(0.08, aaR);
+                float st = vnoise(float2(along * 26.0, down * 2.2 + in.seed * 9.0));
+                float lay = fract(down / 0.9);
+                float k2 = fadeP(0.9, aaR);
+                col *= mix(0.92, 0.78 + 0.34 * st, kf) * mix(1.0, 0.88 + 0.16 * smoothstep(0.0, 0.25, lay), k2);
+                float sunk = smoothstep(0.42, 0.75, vnoise(float2(along * 0.9 + in.seed * 11.0, down * 0.3))) * w;
+                col *= 1.0 - 0.5 * sunk;
+                rough = 0.95;
+            } else {
+                // Shingles / cypress bark: TILE_shingle (0.12, 0.16)
+                cell = float2(0.12, 0.16);
+                float rh = cell.y, tw = cell.x;
+                float kf = fadeP(tw, aaR);
+                float row = floor(down / rh);
+                float fr = fract(down / rh);
+                float uu = along / tw + hash12(float2(row, 4.3));
+                float tone = 0.8 + 0.36 * hash12(float2(floor(uu), row) + in.seed);
+                float j = edgeMask(min(fract(uu), 1.0 - fract(uu)) * tw, 0.006, aaR) * fine;
+                col *= mix(0.92, tone * (0.78 + 0.22 * smoothstep(0.0, 0.2, fr)) * (1.0 - 0.3 * j), kf);
+                rough = 0.9;
+            }
+            // Weathering: missing tiles reveal dark sheathing, patched tiles are fresher, plus water runs and moss
+            float2 scar = float2(0.0);
+            float wear = w * coarse;
+            float kw = (cell.x > 0.0 && !rRot) ? fadeP(cell.y, aaR) * coarse : 0.0;
+            if (kw * w > 0.0) {
+                float2 id = floor(float2(along, down) / cell);
+                scar = roofScar(id, in.seed, w) * kw;
+                col = roofPatch(col, fresh, hash12(id + 3.7), scar.y);
+            }
+            col *= roofRun(streak, wear);
+            col *= mix(1.0, 0.8 + 0.3 * age, coarse) * mix(1.0, 0.9 + 0.2 * streak, mid);
+            float moss = wear > 0.0 ? roofMoss(in.localMeters.xz, in.seed, max(-N.z, 0.0), w) * coarse : 0.0;
+            col = roofCover(col, moss, scar.x);
+            if (scar.x > 0.0) rough = 1.0;
         } else if (mat == 4u || mat == 5u || mat == 16u) {
             // Stone / brick masonry courses
             float ch = (mat == 5u) ? 0.22 : 0.48;
@@ -1160,6 +1397,15 @@ public final class Town3DMetalRenderer {
             bool beam = (bay < 0.08 || bay > 0.92 || fl < 0.08);
             if (beam) col = mix(col, float3(0.09, 0.06, 0.04), 0.78);
             else col *= (0.93 + 0.12 * n1);
+        } else if (mat == 8u) {
+            // Flat roof: plaster mottling, puddle stains and fresh mud/plaster patches
+            float cr = vnoise(in.localMeters.xz * 2.3 + in.seed * 7.0);
+            col *= 0.86 + 0.24 * vnoise(in.localMeters.xz * 0.6 + in.seed * 3.0);
+            col *= mix(1.0, 0.9 + 0.2 * cr, mid);
+            col *= 1.0 - 0.35 * w * smoothstep(0.5, 0.75, vnoise(in.localMeters.xz * 0.45 + in.seed * 13.0)) * coarse;
+            float mend = smoothstep(0.66, 0.69, vnoise(in.localMeters.xz * 0.7 + in.seed * 29.0)) * smoothstep(0.2, 0.5, w) * coarse;
+            col = mix(col, in.albedo * 1.1, mend * 0.7);
+            rough = 0.95;
         } else if (mat == 13u || mat == 28u) {
             // Copper / lead metal or gilded finial
             rough = 0.30;
@@ -1176,11 +1422,45 @@ public final class Town3DMetalRenderer {
             col *= (0.91 + 0.16 * n1);
         }
 
+        // ---- Wall weathering (vertical surfaces only) ----
+        if (vertical && !pitched && mat != 0u && mat != 8u && mat != 13u && mat != 21u && mat != 22u && mat != 24u && mat != 28u) {
+            // Wall coordinates: x along the wall (m), y above the foot (m)
+            float2 tg = float2(N.z, -N.x) / max(length(N.xz), 1e-4);
+            float Lraw = in.uv.y;
+            float L = Lraw - max(floor(Lraw / 1024.0 + 0.002), 0.0) * 1024.0;
+            bool hasL = Lraw > 0.1;
+            float xw = (hasL || Lraw < -0.5) ? in.uv.x : dot(in.localMeters.xz, tg);
+            float H = max(in.uv.z - 0.6, 0.1);
+            float2 p = float2(xw, y);
+            float3 coreCol = u.wallCore.rgb;
+            float2 course = u.wallCourse.xy;
+
+            if (mat == 3u || mat == 6u || mat == 7u || mat == 32u) {
+                // Plaster / half-timber / Wa / chuandou: peeling reveals the wall core plus fine cracks
+                col = wearPlaster(col, p, H, hasL ? L : 0.0, in.seed, w, coreCol, course, aa, coarse, mid, fine);
+            } else if (mat == 4u) {
+                // Stone: some blocks eaten a layer deep and darkened, others replaced with paler new stone
+                float3 ms = masonryWear(p, 0.42, 0.82, 0.035, aa);
+                float kf = fadeP(0.42, aa);
+                float pick1 = (ms.x - 0.86) / 0.28;
+                float eaten = step(pick1, 0.12 * w) * (1.0 - ms.y) * kf;
+                col *= 1.0 - 0.24 * eaten + 0.16 * step(1.0 - 0.07 * w, pick1) * (1.0 - ms.y) * kf;
+            } else if (mat == 5u) {
+                // Brick: salt efflorescence in pale patches
+                col = mix(col, float3(0.42, 0.39, 0.35), 0.5 * w * smoothstep(0.55, 0.85, vnoise(p * 0.8 + in.seed * 15.0)));
+            }
+
+            // Shared: rising damp/moss at the foot, rain streaks under the wall top, greyed wood
+            float wood = (mat == 10u || mat == 30u) ? 1.0 : 0.0;
+            float kept = (mat == 26u || mat == 15u || mat == 12u) ? 0.35 : 1.0;
+            col = wearWall(col, p, H, in.seed, wood, w * kept, coarse);
+        }
+
         // Procedural facade windows & ground-floor doors
         if (hasWin && abs(N.y) < 0.45 && in.uv.y > 0.5) {
             float wallLen = fmod(in.uv.y, 1024.0);
             float wallTop = in.uv.z;
-            float storeyH = (u.cultureIndex == 2) ? 2.6 : 3.0;
+            float storeyH = max(u.wallCore.w, 1.8);
             float bayW = max(2.0, wallLen / max(1.0, round(wallLen / 2.6)));
             float bx = fract(in.uv.x / bayW);
             float by = fract(y / storeyH);

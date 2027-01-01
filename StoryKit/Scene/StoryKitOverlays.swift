@@ -52,7 +52,7 @@ extension StoryKitSceneController {
             let pillW: CGFloat = hasBack ? 326 : 220
             let pillR = CGRect(x: centerX - pillW * 0.5, y: pillY, width: pillW, height: 32)
             lastModePillRect = pillR
-            let bright3D = !ctx.isLightMode && store.settlementCanvasMode == .town3d && (store.town3DOptions.style == .line || store.town3DOptions.style == .painted)
+            let bright3D = !ctx.palette.isLight && store.settlementCanvasMode == .town3d && (store.town3DOptions.style == .line || store.town3DOptions.style == .painted)
             let pillTint = bright3D ? SIMD4<Float>(0.09, 0.10, 0.12, 0.78) : pal.glassTint
             ctx.addSoftShadow(pillR, radiusPt: 16, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, 0.22), layer: .glassChrome)
             ctx.addLiquidGlass(pillR, radiusPt: 16, tint: pillTint, border: pal.glassBorder, borderWidthPt: 0.7, layer: .glassChrome)
@@ -334,7 +334,7 @@ extension StoryKitSceneController {
         let lh: CGFloat = 46
         let legR = CGRect(x: lx, y: ly, width: lw, height: lh)
         ctx.addSoftShadow(legR, radiusPt: 12, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, 0.25), layer: .overlay)
-        ctx.addLiquidGlass(legR, radiusPt: 12, tint: SIMD4(pal.accent.x, pal.accent.y, pal.accent.z, ctx.isLightMode ? 0.10 : 0.18), border: SIMD4(pal.accent.x, pal.accent.y, pal.accent.z, 0.65), borderWidthPt: 1.0, layer: .overlay)
+        ctx.addLiquidGlass(legR, radiusPt: 12, tint: SIMD4(pal.accent.x, pal.accent.y, pal.accent.z, ctx.palette.isLight ? 0.10 : 0.18), border: SIMD4(pal.accent.x, pal.accent.y, pal.accent.z, 0.65), borderWidthPt: 1.0, layer: .overlay)
 
         let title: String
         let stops: [SIMD3<Float>]
@@ -488,7 +488,7 @@ extension StoryKitSceneController {
         let rect = CGRect(x: centerX - barW * 0.5, y: input.viewportPt.height - barH - 16, width: barW, height: barH)
         lastBottomBarRect = rect
 
-        let bright3D = !ctx.isLightMode && store.settlementCanvasMode == .town3d && (store.town3DOptions.style == .line || store.town3DOptions.style == .painted)
+        let bright3D = !ctx.palette.isLight && store.settlementCanvasMode == .town3d && (store.town3DOptions.style == .line || store.town3DOptions.style == .painted)
         let tlTint = bright3D ? SIMD4<Float>(0.09, 0.10, 0.12, 0.78) : pal.glassTint
         ctx.addSoftShadow(rect, radiusPt: 22, sigmaPt: 14, offsetYPt: 5, color: SIMD4(0, 0, 0, 0.28), layer: .glassChrome)
         ctx.addLiquidGlass(rect, radiusPt: 22, tint: tlTint, border: pal.glassBorder, borderWidthPt: 0.75, layer: .glassChrome)
@@ -728,7 +728,7 @@ extension StoryKitSceneController {
             let cardW: CGFloat = 216
             let cardH: CGFloat = 46
             let rect = CGRect(x: input.viewportPt.width - rightW - cardW - 14, y: 66, width: cardW, height: cardH)
-            let bright3D = !ctx.isLightMode && (store.town3DOptions.style == .line || store.town3DOptions.style == .painted)
+            let bright3D = !ctx.palette.isLight && (store.town3DOptions.style == .line || store.town3DOptions.style == .painted)
             let hudTint = bright3D ? SIMD4<Float>(0.09, 0.10, 0.12, 0.78) : pal.glassTint
             ctx.addSoftShadow(rect, radiusPt: 12, sigmaPt: 10, offsetYPt: 4, color: SIMD4(0, 0, 0, 0.25), layer: .glassChrome)
             ctx.addLiquidGlass(rect, radiusPt: 12, tint: hudTint, border: pal.glassBorder, borderWidthPt: 0.7, layer: .glassChrome)

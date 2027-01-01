@@ -25,6 +25,7 @@ public struct SettingsView: View {
     @AppStorage("dayCycle") private var dayCycle = false
     @AppStorage("defaultHoloPalette") private var defaultHoloPalette = "tactical"
     @AppStorage("defaultTown3DStyle") private var defaultTown3DStyle = "realistic"
+    @AppStorage("defaultTown3DWear") private var defaultTown3DWear = 0.5
 
     // Export & Storage
     @AppStorage("defaultExportFormat") private var defaultExportFormat = "png"
@@ -78,6 +79,7 @@ public struct SettingsView: View {
         .onChange(of: dayCycle) { store.syncFromSettings() }
         .onChange(of: defaultHoloPalette) { store.syncFromSettings() }
         .onChange(of: defaultTown3DStyle) { store.syncFromSettings() }
+        .onChange(of: defaultTown3DWear) { store.syncFromSettings() }
     }
 
     // MARK: - Tab 1: General
@@ -214,6 +216,17 @@ public struct SettingsView: View {
                     Text("storykit.town3d.line").tag("line")
                 }
                 .pickerStyle(.segmented)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("storykit.settings.town3d_wear")
+                        Spacer()
+                        Text("\(Int(round(defaultTown3DWear * 100)))%")
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(value: $defaultTown3DWear, in: 0...1, step: 0.05)
+                }
             } header: {
                 Text("storykit.settings.section.3d_holo_town")
             }
@@ -389,11 +402,11 @@ public struct SettingsView: View {
     }
 
     private var appShortVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0.0-alpha.1"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0.0-alpha.2"
     }
 
     private var appBuildVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "4"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "5"
     }
 
     private func chooseExportDirectory() {

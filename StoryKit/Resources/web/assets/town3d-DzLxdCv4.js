@@ -1,1 +1,0 @@
-import{Mt as e,o as t}from"./index-BjXRTUr0.js";var n=n=>{n.add(e,`isekai.human`,t)};export{n as default};
